@@ -5,7 +5,7 @@
 //
 // The columns come from types, not values, so a big result's columns come
 // from the fused types of its frames, without decoding its values: a fused
-// type has every field of every value, with fusion, option, and union types
+// type has every field of every value, with super, option, and union types
 // where values differ, and these are looked through to find the records.
 
 import { under, type Type, type Value } from "@superdb/super-ts"
@@ -35,7 +35,7 @@ export function buildColumns(types: readonly Type[]): TableColumn[] {
   }
   const walk = (t: Type, path: string[], depth: number) => {
     let u = under(t)
-    while ((u.kind === "fusion" || u.kind === "option") && depth < MAX_DEPTH) {
+    while ((u.kind === "super" || u.kind === "option") && depth < MAX_DEPTH) {
       u = under(u.type)
       depth++
     }

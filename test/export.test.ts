@@ -21,9 +21,9 @@ test("export formats are found by name, with SUP as the default", () => {
     EXPORT_FORMATS.filter((f) => f.tabular).map((f) => f.name),
     ["arrows", "csv", "parquet", "tsv"],
   )
-  // Only BSUP keeps fusion values, as in super.
+  // Only BSUP keeps super values, as in super.
   assert.deepEqual(
-    EXPORT_FORMATS.filter((f) => f.fusion).map((f) => f.name),
+    EXPORT_FORMATS.filter((f) => f.superfused).map((f) => f.name),
     ["bsup"],
   )
   // The menu is in alphabetical order.

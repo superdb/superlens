@@ -1,10 +1,10 @@
-// Query results for the views.  The engine leaves fused values fused, and
+// Query results for the views.  The engine doesn't defuse super values, and
 // the results keep its BSUP: values are decoded and defused only when a
 // view asks for them, and the most recently used ones are cached.  Values
 // that drop out of the cache can be garbage collected, so scrolling through
 // a big result doesn't keep it all in memory.
 
-import { BSUPResults, Defuser, hasFusion, type Type, type TypeContext, type Value } from "@superdb/super-ts"
+import { BSUPResults, Defuser, hasSuper, type Type, type TypeContext, type Value } from "@superdb/super-ts"
 import type { ValueSource } from "./views/tree.ts"
 
 /** Decoded values to keep, which is more than any view shows at once. */
@@ -57,10 +57,10 @@ export class ResultSet implements ValueSource {
 
   /**
    * Whether the values may have more than one shape, judged by their fused
-   * types: they do if there's more than one, or if one has fusion values
+   * types: they do if there's more than one, or if one has super values
    * inside (which mark where values differ).
    */
   get mixed(): boolean {
-    return this.fusedTypes.length > 1 || this.fusedTypes.some((t) => hasFusion(t) || t.kind === "union")
+    return this.fusedTypes.length > 1 || this.fusedTypes.some((t) => hasSuper(t) || t.kind === "union")
   }
 }

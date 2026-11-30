@@ -51,7 +51,7 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   [SuperSQL reference](https://superdb.org/super-sql/intro) for the
   language.
 * **Superfuse** shows the shape of your data: one type that every value
-  fits, with `fusion(...)` marking where the values differ. The button adds
+  fits, with `super(...)` marking where the values differ. The button adds
   `aggregate superfuse(this)` to the end of the query (or uses it alone if
   the query box is empty), runs it, and shows the result in the inspector.
   The query box shows what ran, so you can edit it, e.g., to fuse just the
@@ -122,16 +122,16 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   * Files are given to the engine once and reused by later queries.
   * Results are written as BSUP bytes, the same format and control messages
     the SuperDB service uses, instead of as text.
-  * Fused values stay fused. When super reads data whose values have many
-    different shapes, such as JSON, it fuses them into one supertype. Every
-    place where the values differ becomes a fusion value, which holds the
-    value as the supertype plus its original type. Defusing them in the
-    engine (as `super` does on output) and writing the result means encoding
-    a vector for every distinct type. With tens of thousands of types, that
-    runs out of the engine's 4 GB. Left fused, the result is a few column
-    frames of one supertype. (Copy and Download match `super`'s output, so
-    they defuse every format except BSUP, which keeps the fusion values as
-    `super -f bsup` does.)
+  * Super values aren't defused. When super reads data whose values have
+    many different shapes, such as JSON, it fuses their types into one fused
+    type. Every place where the values differ becomes a super value, which
+    holds the value encoded in the fused type plus its subtype (its original
+    type). Defusing them in the engine (as `super` does on output) and
+    writing the result means encoding a vector for every distinct type. With
+    tens of thousands of types, that runs out of the engine's 4 GB. Left
+    fused, the result is a few column frames of one fused type. (Copy and
+    Download match `super`'s output, so they defuse every format except
+    BSUP, which keeps the super values as `super -f bsup` does.)
   * There's a result limit that sends a warning when it's reached.
 * **The worker** loads the engine and runs queries off the main thread, so
   the page stays responsive. Stopping a query replaces the worker, reusing

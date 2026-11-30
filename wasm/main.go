@@ -7,7 +7,7 @@
 // It exposes these functions to JavaScript through golang-wasm:
 //
 //	setInputs(inputs)
-//	run({program, inputs, useLoaded, inputFormat, outputFormat, limit, fusion}) -> Promise
+//	run({program, inputs, useLoaded, inputFormat, outputFormat, limit, superfused}) -> Promise
 //	version() -> string
 //
 // inputs is an array of {name, size, read} where read(offset, length)
@@ -84,9 +84,9 @@ type opts struct {
 	InputFormat  string   `wasm:"inputFormat"`
 	OutputFormat string   `wasm:"outputFormat"`
 	Limit        int      `wasm:"limit"`
-	// Fusion keeps fusion values in the output.  By default they are
+	// Superfused keeps super values in the output.  By default they are
 	// defused, as the super command does.
-	Fusion bool `wasm:"fusion"`
+	Superfused bool `wasm:"superfused"`
 }
 
 func run(o opts) wasm.Promise {
@@ -322,7 +322,7 @@ func runQuery(o opts, eng storage.Engine, paths []string, scan bool) ([]byte, bo
 		return nil, false, err
 	}
 	var defuse *expr.SuperDefuse
-	if !o.Fusion {
+	if !o.Superfused {
 		defuse = expr.NewSuperDefuse(sctx)
 	}
 	var n int
