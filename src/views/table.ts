@@ -59,8 +59,8 @@ export class TableView {
   }
 
   /**
-   * Shows values.  types are the types of the values (or a supertype of
-   * them, such as their fused type), from which the columns come.
+   * Shows values.  types are the types of the values (or a type that
+   * covers them all, such as their fused type), from which the columns come.
    */
   setValues(values: ValueSource, types: readonly Type[]) {
     this.values = values

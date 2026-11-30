@@ -1,6 +1,6 @@
 // The app's interface to the query engine, which runs in a worker.
 //
-// Results come back from the worker as BSUP, with fused values left fused,
+// Results come back from the worker as BSUP, with super values not defused,
 // and are decoded here with super-ts as the views need them (see
 // ResultSet).
 
@@ -241,12 +241,12 @@ export class Engine {
   /**
    * Runs a query over files with no limit and returns all of its output in
    * outputFormat (e.g., "csv"): a string for a text format, or bytes for a
-   * binary one.  fusion keeps fusion values instead of defusing them.
+   * binary one.  superfused keeps super values instead of defusing them.
    */
   export(
     program: string,
     files: readonly File[],
-    opts: { format: string; outputFormat: string; fusion: boolean },
+    opts: { format: string; outputFormat: string; superfused: boolean },
   ): Promise<string | Uint8Array<ArrayBuffer>> {
     return this.track(async () => {
       await this.load(files)
@@ -256,7 +256,7 @@ export class Engine {
         program,
         format: opts.format,
         outputFormat: opts.outputFormat,
-        fusion: opts.fusion,
+        superfused: opts.superfused,
       })
       if (msg.type !== "exported") throw new Error(`unexpected engine message ${msg.type}`)
       return msg.output

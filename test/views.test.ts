@@ -207,7 +207,7 @@ test("cell text and view choice", () => {
 
 test("type values expand into the fields of their types", () => {
   // Like the output of superfuse: fields that are sometimes missing are
-  // fusion(missing|{...}), and the wrappers stay on the rows that open and
+  // super(missing|{...}), and the wrappers stay on the rows that open and
   // close the record inside.
   const label = ctx.record([field("name", TypeString)])
   const t = ctx.record([
@@ -216,9 +216,9 @@ test("type values expand into the fields of their types", () => {
     field(
       "payload",
       ctx.record([
-        field("number", ctx.fusion(ctx.union([TypeInt64, TypeMissing]))),
-        field("review", ctx.fusion(ctx.union([TypeMissing, ctx.record([field("id", TypeInt64)])]))),
-        field("labels", ctx.fusion(ctx.array(ctx.fusion(label)))),
+        field("number", ctx.super(ctx.union([TypeInt64, TypeMissing]))),
+        field("review", ctx.super(ctx.union([TypeMissing, ctx.record([field("id", TypeInt64)])]))),
+        field("labels", ctx.super(ctx.array(ctx.super(label)))),
         field("empty", ctx.record([])),
       ]),
     ),
@@ -234,11 +234,11 @@ test("type values expand into the fields of their types", () => {
     "    login: string",
     "  }",
     "  payload: {",
-    "    number: fusion(int64|missing)",
-    "    review: fusion(missing|{",
+    "    number: super(int64|missing)",
+    "    review: super(missing|{",
     "      id: int64",
     "    })",
-    "    labels: fusion([fusion({",
+    "    labels: super([super({",
     "      name: string",
     "    })])",
     "    empty: {}",
@@ -251,11 +251,11 @@ test("type values expand into the fields of their types", () => {
   assert.ok(rows.slice(1).every((r) => r.kind === "type" || r.kind === "close"))
   m.collapseAll()
   assert.deepEqual(lines(m), [
-    "<{id:string,actor:{id:int64,login:string},payload:{number:fusion(int64|missing),review:fusion(missing|{id:int64}),labels:fusion([fusion({name:string})]),empty:{}},note?:string}>",
+    "<{id:string,actor:{id:int64,login:string},payload:{number:super(int64|missing),review:super(missing|{id:int64}),labels:super([super({name:string})]),empty:{}},note?:string}>",
   ])
   // A field's type collapses to its SUP text.
   m.toggle("0")
-  assert.deepEqual(lines(m)[3], "  payload: {number:fusion(int64|missing),review:fusion(missing|{id:int64}),labels:fusion([fusion({name:string})]),empty:{}}")
+  assert.deepEqual(lines(m)[3], "  payload: {number:super(int64|missing),review:super(missing|{id:int64}),labels:super([super({name:string})]),empty:{}}")
 })
 
 test("type values in records expand within the budget", () => {
@@ -272,14 +272,14 @@ test("a union with more than one expandable member lists its members", () => {
   const x = ctx.record([field("x", TypeInt64)])
   const y = ctx.record([field("y", TypeString)])
   // One expandable member: the others are written around it.
-  const one = ctx.fusion(ctx.union([TypeNull, TypeMissing, x, ctx.array(TypeInt64)]))
+  const one = ctx.super(ctx.union([TypeNull, TypeMissing, x, ctx.array(TypeInt64)]))
   // Two: each member is a child, after a "|" past the first.
   const two = ctx.union([x, ctx.array(y)])
   const m = new TreeModel([typeValue(ctx.record([field("one", one), field("two", two)]))])
   m.expandWithin(100)
   assert.deepEqual(lines(m), [
     "<{",
-    "  one: fusion(null|missing|{",
+    "  one: super(null|missing|{",
     "    x: int64",
     "  }|[int64])",
     "  two: (",
@@ -378,12 +378,12 @@ test("fully expanded type rows read as the type's SUP text", () => {
       field("set", ctx.set(r("b"))),
       field("map", ctx.map(TypeString, r("c"))),
       field("err", ctx.error(r("d"))),
-      field("fus", ctx.fusion(ctx.union([TypeMissing, r("e")]))),
+      field("sup", ctx.super(ctx.union([TypeMissing, r("e")]))),
       field("opt", ctx.option(r("f"))),
       field("arropt", ctx.array(ctx.option(r("g")))),
       field("after", ctx.union([r("h"), TypeNull])),
-      field("around", ctx.fusion(ctx.union([TypeNull, TypeMissing, r("i"), ctx.array(TypeInt64)]))),
-      field("deep", ctx.fusion(ctx.array(ctx.fusion(ctx.union([TypeMissing, ctx.record([field("in", r("j"))])]))))),
+      field("around", ctx.super(ctx.union([TypeNull, TypeMissing, r("i"), ctx.array(TypeInt64)]))),
+      field("deep", ctx.super(ctx.array(ctx.super(ctx.union([TypeMissing, ctx.record([field("in", r("j"))])]))))),
       field("odd name", r("k")),
     ]),
     ctx.array(ctx.union([TypeInt64, r("l")])),
@@ -435,8 +435,8 @@ test("the tree builds rows only for the values it's asked about", () => {
 
 test("columns come from fused types", () => {
   const sub = ctx.record([field("x", TypeInt64)])
-  const f = ctx.fusion(ctx.union([TypeMissing, sub]))
-  const t = ctx.record([field("id", TypeString), field("p", f), field("q", ctx.fusion(ctx.union([TypeInt64, TypeMissing])))])
+  const f = ctx.super(ctx.union([TypeMissing, sub]))
+  const t = ctx.record([field("id", TypeString), field("p", f), field("q", ctx.super(ctx.union([TypeInt64, TypeMissing])))])
   assert.deepEqual(
     buildColumns([t]).map((c) => c.label),
     ["id", "p.x", "q"],

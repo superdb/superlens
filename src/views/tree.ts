@@ -45,7 +45,7 @@ interface Child {
   node: Node
 }
 
-/** The structure of v for the tree: looks through options, unions, and fusions. */
+/** The structure of v for the tree: looks through options, unions, and super values. */
 function structural(v: Value): Value {
   let u = v.unwrap()
   if (u.kind === "error") {
@@ -69,7 +69,7 @@ export function holdsType(v: Value): boolean {
 
 // Types in the tree.  A type expands if it has a record somewhere inside it
 // that a click can open.  The wrappers around that record, such as
-// fusion(missing|{...}) or [{...}], are shown as written on the rows that open
+// super(missing|{...}) or [{...}], are shown as written on the rows that open
 // and close it, so a field's type opens straight onto the record's fields and
 // the rows read as the type's SUP text.  A union with more than one member
 // that expands is the exception: its members are the children.  SUP writes a
@@ -77,7 +77,7 @@ export function holdsType(v: Value): boolean {
 // definition, as in "type port={...}": port={ ... }.
 
 interface Opening {
-  /** The text on the row that opens the type, e.g., `fusion(missing|{`. */
+  /** The text on the row that opens the type, e.g., `super(missing|{`. */
   open: string
   /** The text on the row that closes it, e.g., `})`. */
   close: string
@@ -115,8 +115,8 @@ function findOpening(t: Type): Opening | null {
       return wrap(opening(t.valType), `map{${typeString(t.keyType)}:`, "}")
     case "error":
       return wrap(opening(t.type), "error(", ")")
-    case "fusion":
-      return wrap(opening(t.type), "fusion(", ")")
+    case "super":
+      return wrap(opening(t.type), "super(", ")")
     case "option":
       return wrap(opening(t.type), "option(", ")")
     case "union": {

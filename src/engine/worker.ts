@@ -31,7 +31,7 @@ interface SuperLensWasm {
     inputFormat: string
     outputFormat: string
     limit: number
-    fusion?: boolean
+    superfused?: boolean
   }): Promise<Uint8Array<ArrayBuffer> | string>
   version(): string
 }
@@ -298,10 +298,10 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
           inputFormat: req.format,
           outputFormat: "bsup",
           limit: req.limit,
-          // Fused values stay fused.  The app defuses the ones it shows,
+          // Super values aren't defused here.  The app defuses the ones it shows,
           // which takes far less memory than defusing them all here,
           // especially when values have many different types.
-          fusion: true,
+          superfused: true,
         })
         if (typeof out === "string") throw new Error("engine returned text instead of BSUP")
         post({ type: "result", id: req.id, bsup: out, elapsedMs: performance.now() - start }, [out.buffer])
@@ -317,7 +317,7 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
           inputFormat: req.format,
           outputFormat: req.outputFormat,
           limit: 0,
-          fusion: req.fusion,
+          superfused: req.superfused,
         })
         post({ type: "exported", id: req.id, output: out }, typeof out === "string" ? [] : [out.buffer])
       } catch (e) {
