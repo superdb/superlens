@@ -105,3 +105,36 @@ test("a query error is shown", async ({ page }) => {
   await page.locator("#query").press("Enter")
   await expect(page.locator("#messages")).toContainText("parse error")
 })
+
+// The engine reads a BSUP file's type from its super footer before it runs
+// the query, so this checks that an error from reading a file at that point
+// is shown rather than replaced by a result.
+test("a file the engine can't read shows its error", async ({ page }) => {
+  await page.locator("#sample-button").click()
+  await expectStatus(page, /^7 values · /)
+  const bsup = readFileSync(await (await download(page, "bsup")).path())
+  // The last 8 bytes are the super footer's size.  Give the footer version
+  // 63.0, which no super writes.
+  const footer = bsup.length - Number(bsup.readBigUInt64LE(bsup.length - 8))
+  expect(bsup.subarray(footer, footer + 4).toString()).toBe("SUPS")
+  bsup[footer + 4] = 0
+  bsup[footer + 5] = 63 << 2
+
+  await open(page)
+  await page.locator("#query").fill("")
+  await page.locator("#file-input").setInputFiles({ name: "old.bsup", mimeType: "application/octet-stream", buffer: bsup })
+  await expect(page.locator("#messages")).toContainText("/old.bsup: version mismatch")
+  await expect(page.locator("#status")).toHaveText("")
+})
+
+// A query that names an open file in a SQL FROM clause runs on that file
+// alone, so another open file that can't be read doesn't stop it.
+test("a SQL query can name an open file", async ({ page }) => {
+  await page.locator("#query").fill("SELECT count(*) AS c FROM 'a.json'")
+  await page.locator("#file-input").setInputFiles([
+    { name: "a.json", mimeType: "application/json", buffer: Buffer.from('{"x":1}\n{"x":2}\n') },
+    { name: "bad.sup", mimeType: "text/plain", buffer: Buffer.from("{a:1} xyz\n") },
+  ])
+  await expectStatus(page, /^1 value · /)
+  await expect(await supLines(page)).toHaveText(["{c:2}"])
+})
