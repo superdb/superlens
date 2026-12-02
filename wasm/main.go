@@ -106,17 +106,14 @@ func run(o opts) wasm.Promise {
 			o.OutputFormat = "bsup"
 		}
 		out, compileErr, err := runQuery(o, eng, paths, true)
-		if compileErr && len(paths) > 0 {
-			// The query may name its own sources (e.g., in a SQL FROM
+		if compileErr && len(paths) > 0 && strings.Contains(err.Error(), "parent") {
+			// The query names its own sources (e.g., in a SQL FROM
 			// clause), which can't be combined with the implied scan of
-			// the inputs, so try again without it.
-			out2, _, err2 := runQuery(o, eng, paths, false)
-			// Use the second attempt if it worked, or if the first error
-			// was about combining the query's sources with the scan, in
-			// which case the second error is the one that matters.
-			if err2 == nil || strings.Contains(err.Error(), "parent") {
-				out, err = out2, err2
-			}
+			// the inputs, so run it without the scan.  Any other error is
+			// the query's or an input's, and running the query without
+			// the inputs would only run it over the single null that
+			// starts a query with no input, which hides the error.
+			out, _, err = runQuery(o, eng, paths, false)
 		}
 		if err != nil {
 			return nil, err
