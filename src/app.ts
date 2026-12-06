@@ -8,6 +8,7 @@ import { addSuperfuse } from "./superfuse.ts"
 import { bestView, type ViewName } from "./views/choose.ts"
 import { arraySource, type ValueSource } from "./views/tree.ts"
 import { InspectorView } from "./views/inspector.ts"
+import { TypeExplorer, collectNamedTypes } from "./views/types.ts"
 import { TableView } from "./views/table.ts"
 import { TextView } from "./views/text.ts"
 
@@ -125,7 +126,12 @@ export class App {
   // Whether a query, Copy, or Download is running.
   private running = false
   private table = new TableView()
-  private inspector = new InspectorView()
+  // The named types of the results, in a pane above the inspector.
+  private types = new TypeExplorer($("type-explorer"), {
+    onToggle: (open) => prefs.set("types", open ? "open" : "closed"),
+  })
+  // Clicking a type's name opens the Type Explorer at its definition.
+  private inspector = new InspectorView({ onType: (t) => this.types.show(t) })
   private text = new TextView()
   private detail = new InspectorView()
   private detailValue: Value | undefined
@@ -160,6 +166,7 @@ export class App {
     if (view === "table" || view === "inspector" || view === "text") this.userView = view
     // Expand all or Collapse all, whichever was used last, carries over.
     this.inspector.collapsed = prefs.get("expand") === "collapsed"
+    this.types.open = prefs.get("types") === "open"
     for (const f of EXPORT_FORMATS) this.exportSelect.add(new Option(f.label, f.name))
     this.exportSelect.value = exportFormat(prefs.get("export")).name
     this.autosize()
@@ -660,6 +667,7 @@ export class App {
     this.view = this.userView ?? bestView(sample, shapes)
     this.table.setValues(source, results?.fusedTypes ?? [])
     this.inspector.setValues(source)
+    this.types.setTypes(collectNamedTypes(results?.fusedTypes ?? [], sample))
     this.text.setValues(source)
     this.showView()
   }
@@ -686,6 +694,7 @@ export class App {
     const el = view === "table" ? this.table.el : view === "inspector" ? this.inspector.el : this.text.el
     const container = $("view")
     if (container.firstChild !== el) container.replaceChildren(el)
+    this.types.el.hidden = view !== "inspector" || this.outcome === undefined
     if (view !== "table") this.showDetail(undefined, -1)
   }
 

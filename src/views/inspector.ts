@@ -1,14 +1,17 @@
 // The inspector: values as an expandable tree, like the inspector in zui.
 // Type values expand too, into the fields and members of their types.
 
-import { kindClass, sup, truncate } from "./cells.ts"
+import type { TypeNamed } from "@superdb/super-ts"
+import { kindClass, truncate } from "./cells.ts"
+import { truncateSegs, type Seg } from "./segments.ts"
 import { VirtualList } from "./virtual.ts"
 import {
   TreeModel,
   holdsType,
-  openText,
-  typeText,
+  openSegs,
+  typeTextSegs,
   typeTitle,
+  valueTextSegs,
   valueTitle,
   type Row,
   type ValueSource,
@@ -27,10 +30,24 @@ export const AUTO_EXPAND_BUDGET = 400
  */
 const EXPAND_ALL_BUDGET = 20_000
 
+export interface InspectorOptions {
+  /**
+   * Called when the name of a named type is clicked.  With it, the names
+   * are shown as links.
+   */
+  onType?: (type: TypeNamed) => void
+}
+
 export class InspectorView {
   readonly el: HTMLElement
   private list: VirtualList
   private model = new TreeModel([])
+  private onType: ((type: TypeNamed) => void) | undefined
+  // The types of the names shown as links.
+  private links = new WeakMap<Element, TypeNamed>()
+  // A top-level item to highlight for a moment, and the timer that ends it.
+  private flashed = -1
+  private flashTimer = 0
   /**
    * Whether new values open collapsed.  expandAll and collapseAll set it, so
    * the last one used carries over to the next values.
@@ -40,7 +57,8 @@ export class InspectorView {
   // them all up front would mean decoding them all.)
   private expandingAll = false
 
-  constructor() {
+  constructor(opts: InspectorOptions = {}) {
+    this.onType = opts.onType
     this.list = new VirtualList({
       rowHeight: ROW_HEIGHT,
       render: (i) => this.renderRow(i),
@@ -60,11 +78,58 @@ export class InspectorView {
     this.update()
   }
 
+  /**
+   * Shows the definitions of named types instead of values.  Each opens to
+   * the fields or members of its type.
+   */
+  setTypes(types: readonly TypeNamed[]) {
+    this.model = TreeModel.ofTypes(types)
+    this.expandingAll = false
+    this.flashed = -1
+    this.list.scrollToTop()
+    this.update()
+  }
+
+  /**
+   * Brings top-level item i into view, opened if it opens, and highlights
+   * it for a moment.
+   */
+  reveal(i: number) {
+    const m = this.model
+    if (!(i >= 0 && i < m.source.length)) return
+    const path = String(i)
+    const row = m.row(m.rowOf(i))
+    if (row.kind !== "close" && row.kind !== "more" && row.expandable && !m.isExpanded(path)) m.toggle(path)
+    this.flashed = i
+    clearTimeout(this.flashTimer)
+    this.flashTimer = window.setTimeout(() => {
+      this.flashed = -1
+      this.list.refresh()
+    }, 1600)
+    this.update()
+    this.list.refresh()
+    // Put the item at the top if it isn't all in view.
+    const first = m.rowOf(i)
+    const last = i + 1 < m.source.length ? m.rowOf(i + 1) : m.rowCount
+    const h = this.list.rowHeight
+    const scroller = this.list.scroller
+    if (first * h < scroller.scrollTop || last * h > scroller.scrollTop + scroller.clientHeight) {
+      scroller.scrollTop = first * h
+    }
+  }
+
   expandAll() {
     this.collapsed = false
     this.expandingAll = true
     this.model.forgetExpandOnce()
     this.list.refresh()
+  }
+
+  /** Opens every top-level item one level, e.g., each type's definition. */
+  expandTop() {
+    this.expandingAll = false
+    this.model.expandTop()
+    this.update()
   }
 
   collapseAll() {
@@ -105,6 +170,14 @@ export class InspectorView {
     const index = Number(target.dataset.row)
     if (!(index < this.model.rowCount)) return
     const row = this.model.row(index)
+    const link = (ev.target as HTMLElement).closest(".tname")
+    const type = link ? this.links.get(link) : undefined
+    // The name on the row that defines the type opens and closes the row,
+    // as the rest of the row does.
+    if (type && this.onType && !(row.kind === "type" && row.define && row.type === type)) {
+      this.onType(type)
+      return
+    }
     if ((row.kind === "value" || row.kind === "type") && row.expandable) {
       // Don't collapse when the user is selecting text.
       if (window.getSelection()?.toString()) return
@@ -122,6 +195,7 @@ export class InspectorView {
     el.className = "irow"
     el.dataset.row = String(i)
     el.style.paddingLeft = `${8 + row.depth * INDENT}px`
+    if (this.flashed >= 0 && this.model.locate(i).item === this.flashed) el.classList.add("flash")
     switch (row.kind) {
       case "value":
       case "type": {
@@ -140,16 +214,16 @@ export class InspectorView {
         if (row.kind === "type") {
           // Every part of a type, brackets included, is in the type color.
           val.className = "k-type"
-          val.textContent = truncate(row.expanded ? openText(row) : typeText(row), MAX_PREVIEW)
+          this.fill(val, row.expanded ? openSegs(row) : typeTextSegs(row))
           el.title = row.expandable ? "" : truncate(typeTitle(row), 2000)
         } else {
           const ofType = holdsType(row.value)
           if (row.expanded) {
             val.className = ofType ? "k-type" : "punct"
-            val.textContent = truncate(openText(row), MAX_PREVIEW)
+            this.fill(val, openSegs(row))
           } else {
             val.className = row.expandable && !ofType ? "k-container" : kindClass(row.value)
-            val.textContent = truncate(sup(row.value), MAX_PREVIEW)
+            this.fill(val, valueTextSegs(row))
           }
           el.title = row.expandable ? "" : truncate(valueTitle(row.value), 2000)
         }
@@ -161,7 +235,7 @@ export class InspectorView {
         toggle.className = "toggle"
         const t = document.createElement("span")
         t.className = row.ofType ? "k-type" : "punct"
-        t.textContent = truncate(row.text, MAX_PREVIEW)
+        this.fill(t, row.segs)
         el.append(toggle, t)
         break
       }
@@ -175,5 +249,22 @@ export class InspectorView {
       }
     }
     return el
+  }
+
+  // fill sets el's text to segs, cut to the longest a row shows, with the
+  // names of named types as links if clicking them does something.
+  private fill(el: HTMLElement, segs: readonly Seg[]) {
+    for (const seg of truncateSegs(segs, MAX_PREVIEW)) {
+      if (typeof seg === "string" || !this.onType) {
+        el.append(typeof seg === "string" ? seg : seg.text)
+        continue
+      }
+      const a = document.createElement("span")
+      a.className = "tname"
+      a.setAttribute("role", "link")
+      a.textContent = seg.text
+      this.links.set(a, seg.type)
+      el.append(a)
+    }
   }
 }
