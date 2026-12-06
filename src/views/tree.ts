@@ -3,8 +3,18 @@
 // members of the type they hold.  It has no DOM code so it can be tested in
 // Node.
 
-import { formatType, quotedName, type Type, type TypeRecord, type TypeUnion, type Value } from "@superdb/super-ts"
+import {
+  formatType,
+  quotedName,
+  under,
+  type Type,
+  type TypeNamed,
+  type TypeRecord,
+  type TypeUnion,
+  type Value,
+} from "@superdb/super-ts"
 import { sup, truncate } from "./cells.ts"
+import { concat, nameSeg, segText, shellSegs, typeSegs, valueSegs, type Seg } from "./segments.ts"
 
 /** Children shown per container before a "show more" row. */
 export const PAGE = 200
@@ -16,6 +26,9 @@ export type Row =
       path: string
       key: string | undefined
       value: Value
+      // Whether the value is an optional field's, which is written without
+      // the some() of an option: the "?" on its key says it's optional.
+      optional: boolean
       expandable: boolean
       expanded: boolean
     }
@@ -28,17 +41,34 @@ export type Row =
       type: Type
       // Text before the type: "|" for a union member after the first.
       lead: string
+      // Whether the row defines a named type, as name=type, instead of
+      // referring to it by name.  The Type Explorer's rows do.
+      define: boolean
       expandable: boolean
       expanded: boolean
     }
-  | { kind: "close"; depth: number; path: string; text: string; ofType: boolean }
+  | {
+      kind: "close"
+      depth: number
+      path: string
+      text: string
+      // The text with the names of its named types marked.
+      segs: readonly Seg[]
+      ofType: boolean
+    }
   | { kind: "more"; depth: number; path: string; parent: string; shown: number; total: number }
 
 export type ValueRow = Extract<Row, { kind: "value" }>
 export type TypeRow = Extract<Row, { kind: "type" }>
 
 /** Something the tree shows: a value, or a type inside a type value. */
-type Node = { kind: "value"; value: Value } | { kind: "type"; type: Type; lead: string }
+type Node =
+  | { kind: "value"; value: Value; optional: boolean }
+  | { kind: "type"; type: Type; lead: string; define: boolean }
+
+function valueNode(value: Value, optional = false): Node {
+  return { kind: "value", value, optional }
+}
 
 interface Child {
   key: string | undefined
@@ -78,9 +108,9 @@ export function holdsType(v: Value): boolean {
 
 interface Opening {
   /** The text on the row that opens the type, e.g., `super(missing|{`. */
-  open: string
+  open: readonly Seg[]
   /** The text on the row that closes it, e.g., `})`. */
-  close: string
+  close: readonly Seg[]
   /** The record whose fields, or union whose members, are the children. */
   inner: TypeRecord | TypeUnion
 }
@@ -99,20 +129,20 @@ function opening(t: Type): Opening | null {
   return o
 }
 
-function wrap(o: Opening | null, open: string, close: string): Opening | null {
-  return o && { open: open + o.open, close: o.close + close, inner: o.inner }
+function wrap(o: Opening | null, open: Seg | readonly Seg[], close: Seg | readonly Seg[]): Opening | null {
+  return o && { open: concat(open, o.open), close: concat(o.close, close), inner: o.inner }
 }
 
 function findOpening(t: Type): Opening | null {
   switch (t.kind) {
     case "record":
-      return t.fields.length > 0 ? { open: "{", close: "}", inner: t } : null
+      return t.fields.length > 0 ? { open: ["{"], close: ["}"], inner: t } : null
     case "array":
       return wrap(opening(t.type), "[", "]")
     case "set":
       return wrap(opening(t.type), "set[", "]")
     case "map":
-      return wrap(opening(t.valType), `map{${typeString(t.keyType)}:`, "}")
+      return wrap(opening(t.valType), concat("map{", typeSegs(t.keyType), ":"), "}")
     case "error":
       return wrap(opening(t.type), "error(", ")")
     case "super":
@@ -122,17 +152,17 @@ function findOpening(t: Type): Opening | null {
     case "union": {
       const k = t.types.findIndex((m) => opening(m) !== null)
       if (k < 0) return null
-      if (t.types.some((m, j) => j > k && opening(m) !== null)) return { open: "", close: "", inner: t }
-      const before = t.types.slice(0, k).map((m) => typeString(m) + "|")
-      const after = t.types.slice(k + 1).map((m) => "|" + typeString(m))
-      return wrap(opening(t.types[k]), before.join(""), after.join(""))
+      if (t.types.some((m, j) => j > k && opening(m) !== null)) return { open: [], close: [], inner: t }
+      const before = concat(...t.types.slice(0, k).flatMap((m) => [typeSegs(m), "|"]))
+      const after = concat(...t.types.slice(k + 1).flatMap((m) => ["|", typeSegs(m)]))
+      return wrap(opening(t.types[k]), before, after)
     }
     case "named": {
       const o = opening(t.type)
       if (!o) return null
       // A union of records needs parentheses after the "=".
-      const bare = o.open === ""
-      return wrap(o, quotedName(t.name) + (bare ? "=(" : "="), bare ? ")" : "")
+      const bare = o.open.length === 0
+      return wrap(o, [nameSeg(t), bare ? "=(" : "="], bare ? ")" : "")
     }
     default:
       // Primitives, enums, and decimals.
@@ -156,29 +186,33 @@ function typeChildren(t: Type, from: number, to: number): Child[] {
       const name = quotedName(fields[k].name)
       const ft = fields[k].type
       // An optional field is written name?:type.
-      if (ft.kind === "option") out.push({ key: name + "?", node: { kind: "type", type: ft.type, lead: "" } })
-      else out.push({ key: name, node: { kind: "type", type: ft, lead: "" } })
+      if (ft.kind === "option") out.push({ key: name + "?", node: typeNode(ft.type) })
+      else out.push({ key: name, node: typeNode(ft) })
     }
   } else {
     const types = o.inner.types
     for (let k = from; k < Math.min(to, types.length); k++) {
-      out.push({ key: undefined, node: { kind: "type", type: types[k], lead: k > 0 ? "|" : "" } })
+      out.push({ key: undefined, node: typeNode(types[k], k > 0 ? "|" : "") })
     }
   }
   return out
 }
 
-/** A bare union opens with a parenthesis, since its own text would be empty. */
-function typeOpen(t: Type): string {
-  const o = opening(t)
-  if (!o) return ""
-  return o.open === "" ? "(" : o.open
+function typeNode(type: Type, lead = "", define = false): Node {
+  return { kind: "type", type, lead, define }
 }
 
-function typeClose(t: Type): string {
+/** A bare union opens with a parenthesis, since its own text would be empty. */
+function typeOpen(t: Type): readonly Seg[] {
   const o = opening(t)
-  if (!o) return ""
-  return o.close === "" ? ")" : o.close
+  if (!o) return []
+  return o.open.length === 0 ? ["("] : o.open
+}
+
+function typeClose(t: Type): readonly Seg[] {
+  const o = opening(t)
+  if (!o) return []
+  return o.close.length === 0 ? [")"] : o.close
 }
 
 const typeTexts = new WeakMap<Type, string>()
@@ -193,9 +227,22 @@ function typeString(t: Type): string {
   return s
 }
 
+/** The text of a type row when it's collapsed, with its type names marked. */
+export function typeTextSegs(row: TypeRow): readonly Seg[] {
+  const t = row.type
+  // A definition: name=type.
+  if (row.define && t.kind === "named") return concat(row.lead, nameSeg(t), "=", typeSegs(t.type))
+  return concat(row.lead, typeSegs(t))
+}
+
 /** The text of a type row when it's collapsed. */
 export function typeText(row: TypeRow): string {
-  return row.lead + typeString(row.type)
+  return segText(typeTextSegs(row))
+}
+
+/** The text of a value row when it's collapsed, with its type names marked. */
+export function valueTextSegs(row: ValueRow): readonly Seg[] {
+  return valueSegs(row.value, row.optional)
 }
 
 /** The hover text of a type: a named type's definition, or the whole type. */
@@ -242,20 +289,22 @@ function children(n: Node, from: number, to: number): Child[] {
     case "record": {
       const fields = u.recordType.fields
       for (let k = from; k < Math.min(to, u.values.length); k++) {
-        out.push({ key: fields[k].name, node: { kind: "value", value: u.values[k] } })
+        // An optional field is written name?:value.
+        const optional = under(fields[k].type).kind === "option"
+        out.push({ key: fields[k].name + (optional ? "?" : ""), node: valueNode(u.values[k], optional) })
       }
       break
     }
     case "array":
     case "set":
       for (let k = from; k < Math.min(to, u.items.length); k++) {
-        out.push({ key: String(k), node: { kind: "value", value: u.items[k] } })
+        out.push({ key: String(k), node: valueNode(u.items[k]) })
       }
       break
     case "map":
       for (let k = from; k < Math.min(to, u.entries.length); k++) {
         const [key, value] = u.entries[k]
-        out.push({ key: truncate(sup(key), 80), node: { kind: "value", value } })
+        out.push({ key: truncate(sup(key), 80), node: valueNode(value) })
       }
       break
     case "type":
@@ -264,48 +313,38 @@ function children(n: Node, from: number, to: number): Child[] {
   return out
 }
 
-/** The opening text of an expanded row. */
-export function openText(row: ValueRow | TypeRow): string {
-  if (row.kind === "type") return row.lead + typeOpen(row.type)
-  const v = row.value
+// The text around the elements of an expanded value.  Around a record,
+// array, set, or map, it's the value's SUP text without the elements, so
+// the row that closes the value has the decorator that follows it, such as
+// "}::conn", as a line of pretty-printed SUP (super -S) does.
+function valueShell(v: Value, optional: boolean): { open: readonly Seg[]; close: readonly Seg[] } {
   const u = structural(v)
-  const prefix = v.unwrap().kind === "error" ? "error(" : ""
-  switch (u.kind) {
-    case "record":
-      return prefix + "{"
-    case "array":
-      return prefix + "["
-    case "set":
-      return prefix + "set["
-    case "map":
-      return prefix + "map{"
-    case "type":
-      // The angle brackets already enclose a bare union.
-      return prefix + "<" + (opening(u.value)?.open ?? "")
-    default:
-      return ""
+  if (u.kind === "type") {
+    // The angle brackets already enclose a bare union.
+    const o = opening(u.value)
+    const error = v.unwrap().kind === "error"
+    return {
+      open: concat(error ? "error(<" : "<", o?.open ?? []),
+      close: concat(o?.close ?? [], error ? ">)" : ">"),
+    }
   }
+  return shellSegs(v, u, optional) ?? { open: [], close: [] }
 }
 
-function closeText(n: Node): string {
+/** The opening text of an expanded row, with its type names marked. */
+export function openSegs(row: ValueRow | TypeRow): readonly Seg[] {
+  if (row.kind === "type") return concat(row.lead, typeOpen(row.type))
+  return valueShell(row.value, row.optional).open
+}
+
+/** The opening text of an expanded row. */
+export function openText(row: ValueRow | TypeRow): string {
+  return segText(openSegs(row))
+}
+
+function closeSegs(n: Node): readonly Seg[] {
   if (n.kind === "type") return typeClose(n.type)
-  const v = n.value
-  const u = structural(v)
-  let s: string
-  switch (u.kind) {
-    case "record":
-    case "map":
-      s = "}"
-      break
-    case "type":
-      s = (opening(u.value)?.close ?? "") + ">"
-      break
-    default:
-      s = "]"
-  }
-  if (v.unwrap().kind === "error") s += ")"
-  if (v.type.kind === "named") s += `::${v.type.name}`
-  return s
+  return valueShell(n.value, n.optional).close
 }
 
 /** Values for a view, which may decode them only when they're asked for. */
@@ -344,9 +383,34 @@ export class TreeModel {
   // The top-level values expandOnce has expanded.
   private expandedOnce = new Set<number>()
 
+  // The named types the tree defines, if it's a tree of types.
+  private types: readonly TypeNamed[] | undefined
+
   constructor(source: ValueSource | readonly Value[]) {
     this.source = "get" in source ? source : arraySource(source)
     this.total = this.source.length
+  }
+
+  /**
+   * A tree of type definitions, one for each of types, instead of values:
+   * each opens to the fields or members of its type.
+   */
+  static ofTypes(types: readonly TypeNamed[]): TreeModel {
+    // The source only has to say how many there are.
+    const m = new TreeModel({
+      length: types.length,
+      get: () => {
+        throw new Error("a tree of types has no values")
+      },
+    })
+    m.types = types
+    return m
+  }
+
+  // top is the node for top-level item i.
+  private top(i: number): Node {
+    if (this.types) return typeNode(this.types[i], "", true)
+    return valueNode(this.source.get(i))
   }
 
   /** The number of rows. */
@@ -435,7 +499,7 @@ export class TreeModel {
       return rows
     }
     rows = []
-    this.walk(rows, { kind: "value", value: this.source.get(i) }, String(i), undefined, 0)
+    this.walk(rows, this.top(i), String(i), undefined, 0)
     this.subtrees.set(i, rows)
     if (this.subtrees.size > SUBTREE_CACHE) this.subtrees.delete(this.subtrees.keys().next().value!)
     this.setSize(i, rows.length)
@@ -468,7 +532,8 @@ export class TreeModel {
     children(node, 0, shown).forEach((c, k) => this.walk(out, c.node, `${path}/${k}`, c.key, depth + 1))
     if (shown < total) out.push({ kind: "more", depth: depth + 1, path: `${path}/more`, parent: path, shown, total })
     const ofType = node.kind === "type" || holdsType(node.value)
-    out.push({ kind: "close", depth, path: `${path}/close`, text: closeText(node), ofType })
+    const segs = closeSegs(node)
+    out.push({ kind: "close", depth, path: `${path}/close`, text: segText(segs), segs, ofType })
   }
 
   isExpanded(path: string): boolean {
@@ -484,6 +549,18 @@ export class TreeModel {
   showMore(parent: string) {
     this.shown.set(parent, (this.shown.get(parent) ?? PAGE) + PAGE)
     this.rebuild(parseInt(parent, 10))
+  }
+
+  /**
+   * Opens every top-level item one level, e.g., each type of a tree of
+   * types to its fields.  (This builds the rows of each, so it's for trees
+   * with few items.)
+   */
+  expandTop() {
+    for (let i = 0; i < this.source.length; i++) {
+      this.expanded.add(String(i))
+      this.rebuild(i)
+    }
   }
 
   collapseAll() {
@@ -544,10 +621,7 @@ export class TreeModel {
   }
 
   private expandBreadthFirst(items: number[], total: number, budget: number, maxDepth: number) {
-    let level: { node: Node; path: string }[] = items.map((i) => ({
-      node: { kind: "value", value: this.source.get(i) },
-      path: String(i),
-    }))
+    let level: { node: Node; path: string }[] = items.map((i) => ({ node: this.top(i), path: String(i) }))
     const touched = new Set<number>()
     for (let depth = 0; depth < maxDepth && level.length > 0 && total < budget; depth++) {
       const next: { node: Node; path: string }[] = []

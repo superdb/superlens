@@ -71,6 +71,13 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
     collapsed too, until you click *Expand all*. This browser remembers the
     choice. Type values, such as the results of `typeof(this)` or
     `superfuse(this)`, open the same way, into the fields of their types.
+    An expanded value closes with its type decorator, such as `}::conn`, as
+    pretty-printed SUP (`super -S`) does.
+  * **Type Explorer** is a pane above the inspector that lists the named
+    types in the results. Click its title bar to open or close it, and click
+    a type to see its definition, or use its *Expand all* and *Collapse all*. The names of named types are underlined:
+    clicking one, in the inspector or in another type's definition, opens
+    the Type Explorer at that type.
   * **SUP** shows each value as a line of SUP.
 
   SuperLens picks the table for a set of records and the inspector for
@@ -285,6 +292,8 @@ src/views/table.ts        the table view
 src/views/columns.ts      table columns from the results' fused types
 src/views/inspector.ts    the inspector view
 src/views/tree.ts         the inspector's tree model and ValueSource
+src/views/segments.ts     SUP text with the names of named types marked, for links
+src/views/types.ts        the Type Explorer
 src/views/text.ts         the SUP view
 src/views/virtual.ts      the virtualized list behind all three views
 src/views/cells.ts        value text, colors, and JSON

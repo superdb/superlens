@@ -90,6 +90,8 @@
   --zed-syntax: hsl(212, 17%, 55%);
   --zed-error: hsl(6, 97%, 40%);
   --zed-bytes: hsl(212, 10%, 45%);
+  /* A grayish blue, for the names of named types. */
+  --type-name: hsl(213, 30%, 45%);
 
   --warn-bg: #fff4d6;
   --warn-fg: #7a5600;
@@ -136,6 +138,7 @@
     --zed-symbol: hsl(212, 90%, 70%);
     --zed-error: #ff7b72;
     --zed-bytes: hsl(212, 10%, 65%);
+    --type-name: hsl(213, 38%, 72%);
 
     --warn-bg: #3a3218;
     --warn-fg: #f0d58a;
@@ -761,9 +764,16 @@ body.running .status::before {
   display: flex;
   min-height: 0;
 }
+.results-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
 .view {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
 }
 .view > * {
@@ -849,6 +859,113 @@ button.more:hover {
   background: var(--emphasis-bg-more);
   color: var(--fg-color);
   filter: none;
+}
+
+/* The names of named types, which are links to their definitions. */
+.tname {
+  color: var(--type-name);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.tname:hover {
+  color: var(--primary-color);
+  text-decoration-thickness: 2px;
+}
+/* A definition that a click on its name has just brought into view. */
+.inspector .irow.flash,
+.inspector .irow.flash:hover {
+  background: var(--row-selected-bg);
+}
+
+/* Type Explorer: a pane above the inspector that opens from its title bar. */
+
+/* It's set apart as a rounded panel with the background of the view tabs. */
+.types {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  max-height: 70%;
+  margin: 8px 10px;
+  border-radius: 8px;
+  background: var(--emphasis-bg);
+  overflow: hidden;
+}
+.types-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-right: 6px;
+}
+.types-toggle {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 6px;
+  height: 100%;
+  padding: 0 10px 0 8px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--fg-color-less);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.types-toggle:hover {
+  background: var(--emphasis-bg-less);
+  color: var(--fg-color);
+  filter: none;
+}
+.types-toggle:focus-visible {
+  outline-offset: -2px;
+}
+.types-toggle .chevron {
+  transform: rotate(-90deg);
+  transition: transform 150ms var(--pop-easing);
+}
+.types.open .types-toggle .chevron {
+  transform: none;
+}
+/* Expand all and Collapse all, when there are definitions to see. */
+.types-bar .ghost {
+  height: 24px;
+}
+.types:not(.open) .types-bar .ghost,
+.types.none .types-bar .ghost {
+  display: none;
+}
+.types-count {
+  color: var(--fg-color-least);
+  font: 400 12px var(--mono-font);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.types-body {
+  display: flex;
+  height: 200px;
+  min-height: 60px;
+  border-top: 1px solid var(--emphasis-bg-more);
+  /* Drag the corner to make the pane taller or shorter. */
+  resize: vertical;
+  overflow: hidden;
+}
+.types-body > .vlist {
+  flex: 1;
+}
+.types.none .types-body {
+  height: auto;
+  min-height: 0;
+  resize: none;
+}
+.types-empty {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--fg-color-less);
 }
 
 /* Table, after zui's */

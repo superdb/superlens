@@ -151,7 +151,21 @@
       </div>
       <div id="messages" class="messages"></div>
       <div class="results-body">
-        <div id="view" class="view"></div>
+        <div class="results-main">
+          <section id="type-explorer" class="types" aria-label="Type Explorer" hidden>
+            <div class="types-bar">
+              <button id="types-toggle" class="types-toggle" type="button" aria-expanded="false" aria-controls="types-body">
+                <svg class="icon chevron" aria-hidden="true"><use href="#i-chevron" /></svg>
+                <span class="types-title">Type Explorer</span>
+                <span class="types-count"></span>
+              </button>
+              <button class="ghost types-expand" type="button" title="Open every type's definition"><svg class="icon" aria-hidden="true"><use href="#i-expand" /></svg><span>Expand all</span></button>
+              <button class="ghost types-collapse" type="button" title="Close every type's definition"><svg class="icon" aria-hidden="true"><use href="#i-collapse" /></svg><span>Collapse all</span></button>
+            </div>
+            <div id="types-body" class="types-body" hidden></div>
+          </section>
+          <div id="view" class="view"></div>
+        </div>
         <aside id="detail" class="detail" hidden>
           <div class="detail-bar">
             <span id="detail-title"></span>
