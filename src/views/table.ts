@@ -59,12 +59,12 @@ export class TableView {
   }
 
   /**
-   * Shows values.  types are the types of the values (or a type that
-   * covers them all, such as their fused type), from which the columns come.
+   * Shows values of one record type, t, whose fields are the columns.  With
+   * no t, there are no columns.
    */
-  setValues(values: ValueSource, types: readonly Type[]) {
+  setValues(values: ValueSource, t?: Type) {
     this.values = values
-    this.columns = buildColumns(types)
+    this.columns = t ? buildColumns(t) : []
     this.lookup = new CellLookup(this.columns)
     this.selected = -1
     this.sizeColumns()

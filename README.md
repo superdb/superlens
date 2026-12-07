@@ -24,8 +24,8 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   code and the engine.
 * **Nothing is kept.** Closing or reloading the tab discards your files and
   results. The only things saved, in the browser's local storage, are a few
-  preferences: the last query, the input format, the result limit, and the
-  view.
+  preferences, such as the last query, the input format, and the result
+  limit.
 * **Downloads are made locally.** "Download" builds the SUP file in the page.
 
 ## Using SuperLens
@@ -57,11 +57,16 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   The query box shows what ran, so you can edit it, e.g., to fuse just the
   values from one file or of one kind.
 * **Views:**
-  * **Table** shows a row per value and a column per field. Nested records
-    are flattened into dotted column names. When values have different
-    shapes, their columns are merged, and a hatched cell marks a field that
-    a row doesn't have. The columns come from the results' fused type, so
-    every field of every value has one, even when there are thousands. Drag a column's right edge to resize it. Click a row
+  * **Table** shows records of one shape, with a row per record and a
+    column per field. Nested records are flattened into dotted column names.
+    A hatched cell marks a column that a row doesn't have, e.g., `c.d` in a
+    row where `c` isn't a record. Values that aren't records are shown in
+    the inspector instead, as zui did. For results of more than one shape,
+    the Table says how many there are, with the inspector beneath. Click
+    *fuse* there to add `fuse` to the query and run it, which gives the
+    results one shape. (For a big result, the engine counts the shapes when
+    you open the Table, which can take a moment.) Drag a column's right edge
+    to resize it. Click a row
     (or use the arrow keys) to inspect it in the side panel, where you can
     copy it as SUP or JSON.
   * **Inspector** shows values as an expandable tree. Small results open
@@ -80,8 +85,8 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
     the Type Explorer at that type.
   * **SUP** shows each value as a line of SUP.
 
-  SuperLens picks the table for a set of records and the inspector for
-  anything else. Once you pick a view, it sticks.
+  Results open in the inspector. Once you pick a view, it sticks until you
+  reload the page.
 * **Show** limits how many values are displayed (100,000 by default). When a
   result is cut off, a warning says so. Choose *all* to remove the limit.
   Values are decoded only as they're shown, so a big result mostly costs the
@@ -126,7 +131,9 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   * JSON is read in batches of up to 1,024 values, not `super`'s 10,240, so
     files of records the size of GitHub Archive events (about 20 KB each)
     don't use up the engine's memory.
-  * Files are given to the engine once and reused by later queries.
+  * Files are given to the engine once and reused by later queries. (The
+    Table's count of shapes gives it the results instead, so the next query
+    gives it the files again.)
   * Results are written as BSUP bytes, the same format and control messages
     the SuperDB service uses, instead of as text.
   * Super values aren't defused. When super reads data whose values have
@@ -155,7 +162,7 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   * The last 2,000 values are cached. Values that drop out of the cache,
     like rows that have scrolled away, can be garbage collected.
 
-  The views use super-ts's types and values directly: the fused types for
+  The views use super-ts's types and values directly: a value's type for
   the table's columns, records for cells, the `Type` inside a type value for
   the inspector's type tree, and `toString()` for SUP.
 * **The views** (`src/views/`) are written in plain TypeScript and DOM and
@@ -289,7 +296,7 @@ src/results.ts            query results: values decoded and defused on demand (s
 src/engine/worker.ts      loads super.wasm and runs queries off the main thread
 src/engine/protocol.ts    messages between the app and the worker
 src/views/table.ts        the table view
-src/views/columns.ts      table columns from the results' fused types
+src/views/columns.ts      table columns for values of one record shape
 src/views/inspector.ts    the inspector view
 src/views/tree.ts         the inspector's tree model and ValueSource
 src/views/segments.ts     SUP text with the names of named types marked, for links
@@ -297,7 +304,6 @@ src/views/types.ts        the Type Explorer
 src/views/text.ts         the SUP view
 src/views/virtual.ts      the virtualized list behind all three views
 src/views/cells.ts        value text, colors, and JSON
-src/views/choose.ts       picks the default view for a result
 public/                   index.html, style.css, logo, favicon, font, background, sample data, _headers
 scripts/                  build, dev server, and wasm build scripts
 test/                     unit tests (node --test)

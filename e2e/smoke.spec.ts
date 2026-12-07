@@ -63,11 +63,17 @@ test.afterEach(() => {
   expect(errors).toEqual([])
 })
 
-test("the sample data opens in the table", async ({ page }) => {
+async function showTable(page: Page) {
+  await page.locator('.tabs [data-view="table"]').click()
+}
+
+test("the sample data opens in the inspector and shows in the table", async ({ page }) => {
   await page.locator("#sample-button").click()
   await expect(page.locator("#query")).toHaveValue(SAMPLE_QUERY)
   await expectStatus(page, /^7 values · /)
-  await expect(page.locator('.tabs [data-view="table"]')).toHaveClass(/\bactive\b/)
+  await expect(page.locator('.tabs [data-view="inspector"]')).toHaveClass(/\bactive\b/)
+  await expect(page.locator("#view .inspector")).toContainText("PushEvent")
+  await showTable(page)
   await expect(page.locator(".th:not(.index)")).toHaveText(["type", "count"])
   await expect(page.locator(".trow")).toHaveCount(7)
   await expect(page.locator(".trow").first()).toContainText("PushEvent")
@@ -82,6 +88,115 @@ test("values of different shapes download as NDJSON", async ({ page }) => {
   const file = await download(page, "json")
   expect(file.suggestedFilename()).toBe("results.ndjson")
   expect(readFileSync(await file.path(), "utf8")).toBe(json)
+})
+
+// The Table shows results of one shape.  For more, it says how many there
+// are, with the inspector beneath, and its fuse link gives them one shape.
+test("the table says how many shapes there are, and fuse makes one", async ({ page }) => {
+  const json = '{"a":1}\n{"b":"x"}\n{"a":2,"c":[1,"y"]}\n'
+  await page.locator("#file-input").setInputFiles({ name: "mixed.json", mimeType: "application/json", buffer: Buffer.from(json) })
+  await expectStatus(page, /^3 values · 3 shapes · /)
+  await showTable(page)
+  await expect(page.locator(".shapes-note")).toHaveText("3 Shapes — Filter or fuse to view results as one shape.")
+  await expect(page.locator(".shapes .inspector")).toContainText('"x"')
+  await expect(page.locator("#expand-button")).toBeVisible()
+  await page.locator(".shapes-note button").click()
+  await expect(page.locator("#query")).toHaveValue("fuse")
+  await expectStatus(page, /^3 values · /)
+  await expect(page.locator('.tabs [data-view="table"]')).toHaveClass(/\bactive\b/)
+  await expect(page.locator(".th:not(.index)")).toHaveText(["a", "b", "c"])
+  await expect(page.locator(".trow")).toHaveCount(3)
+})
+
+// The inspector under the note keeps its place when the Table is shown
+// again, e.g., when a download finishes, and its type names open the Type
+// Explorer, as on the Inspector tab.
+test("the inspector under the table's note keeps its place and shows types", async ({ page }) => {
+  const lines = ["type foo={a:int64}", "type bar={b:string}"]
+  for (let i = 0; i < 100; i++) lines.push(`{a:${i}}::foo`, `{b:"x${i}"}::bar`)
+  await page.locator("#file-input").setInputFiles({ name: "named.sup", mimeType: "text/plain", buffer: Buffer.from(lines.join("\n") + "\n") })
+  await expectStatus(page, /^200 values · 2 shapes · /)
+  await showTable(page)
+  await expect(page.locator(".shapes-note")).toHaveText("2 Shapes — Filter or fuse to view results as one shape.")
+  const inspector = page.locator(".shapes .inspector")
+  const scrollTop = () => inspector.evaluate((el) => el.scrollTop)
+  await inspector.evaluate((el) => (el.scrollTop = 1000))
+  await showTable(page)
+  expect(await scrollTop()).toBe(1000)
+  await download(page, "json")
+  await expect(page.locator("#download-button")).toBeEnabled()
+  expect(await scrollTop()).toBe(1000)
+  const types = page.locator("#type-explorer")
+  await expect(types).toBeVisible()
+  await expect(types).not.toHaveClass(/\bopen\b/)
+  await inspector.locator(".tname").first().click()
+  await expect(types).toHaveClass(/\bopen\b/)
+  await expect(types).toContainText("foo")
+})
+
+// For results of more values than the status line samples, the engine
+// counts the shapes.  The columns are those of the results' own shape, not
+// of every shape in the file.
+test("the table counts the shapes of a big result", async ({ page }) => {
+  const lines: string[] = []
+  for (let i = 0; i < 250; i++) lines.push(`{"a":${i}}`)
+  for (let i = 0; i < 250; i++) lines.push(`{"b":"x${i}"}`)
+  await page.locator("#file-input").setInputFiles({
+    name: "big.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(lines.join("\n") + "\n"),
+  })
+  await expectStatus(page, /^500 values · /)
+  await showTable(page)
+  await expect(page.locator(".shapes-note")).toHaveText("2 Shapes — Filter or fuse to view results as one shape.")
+  await page.locator("#query").fill("head 250")
+  await page.locator("#query").press("Enter")
+  await expectStatus(page, /^250 values · /)
+  await expect(page.locator(".th:not(.index)")).toHaveText(["a"])
+  await expect(page.locator(".trow").first()).toContainText("0")
+})
+
+// When Show cuts the results off, the engine's warning about it is in their
+// BSUP, so counting the shapes must leave it out.
+test("the table counts the shapes of results that Show cut off", async ({ page }) => {
+  await page.locator("#limit-select").selectOption("1000")
+  const lines: string[] = []
+  for (let i = 0; i < 750; i++) lines.push(`{"a":${i}}`, `{"b":"x${i}"}`)
+  await page.locator("#file-input").setInputFiles({
+    name: "cut.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(lines.join("\n") + "\n"),
+  })
+  await expect(page.locator("#messages")).toContainText("showing the first")
+  await showTable(page)
+  await expect(page.locator(".shapes-note")).toHaveText("2 Shapes — Filter or fuse to view results as one shape.")
+})
+
+// Values that aren't records have no fields to be columns, so the Table
+// shows them in the inspector, as zui did.
+test("the table shows values that aren't records in the inspector", async ({ page }) => {
+  await page.locator("#query").fill("values 1,2,3")
+  await page.locator("#query").press("Enter")
+  await expectStatus(page, /^3 values · /)
+  await showTable(page)
+  await expect(page.locator(".shapes .inspector")).toContainText("3")
+  await expect(page.locator(".shapes-note")).toHaveCount(0)
+  await expect(page.locator(".th")).toHaveCount(0)
+})
+
+// The view the user picks applies to later results but not after a reload.
+test("a view sticks until the page is reloaded", async ({ page }) => {
+  await page.locator("#sample-button").click()
+  await expectStatus(page, /^7 values · /)
+  await showTable(page)
+  await page.locator("#query").fill("head 1")
+  await page.locator("#query").press("Enter")
+  await expectStatus(page, /^1 value · /)
+  await expect(page.locator('.tabs [data-view="table"]')).toHaveClass(/\bactive\b/)
+  await expect(page.locator(".trow")).toHaveCount(1)
+  await page.reload()
+  await expect(page.locator("#engine-status")).toHaveText(/^SuperDB \S+ ready$/)
+  await expect(page.locator('.tabs [data-view="inspector"]')).toHaveClass(/\bactive\b/)
 })
 
 // Parquet is written by the engine's export and read back in pieces from

@@ -1,11 +1,12 @@
 // SuperLens: open files, query them with SuperSQL, and look at the results.
 
-import type { Value } from "@superdb/super-ts"
+import { recordOf, type Value } from "@superdb/super-ts"
 import { Cancelled, Engine, EngineCrashed, EngineProblem, type QueryOutcome } from "./engine/engine.ts"
 import { sup, toJSON } from "./views/cells.ts"
 import { EXPORT_FORMATS, exportFormat, exportQuery } from "./export.ts"
+import { addFuse } from "./query.ts"
+import { shapesQuery, type ResultSet } from "./results.ts"
 import { addSuperfuse } from "./superfuse.ts"
-import { bestView, type ViewName } from "./views/choose.ts"
 import { arraySource, type ValueSource } from "./views/tree.ts"
 import { InspectorView } from "./views/inspector.ts"
 import { TypeExplorer, collectNamedTypes } from "./views/types.ts"
@@ -78,8 +79,20 @@ interface Ran {
 
 const newIssueURL = "https://github.com/superdb/super/issues/new"
 
-// The number of values sampled to choose the view.
+// The number of values sampled for the status line and the Type Explorer.
+// A result of no more values than this has all of its shapes in the sample.
 const SAMPLE = 200
+
+// The views of the results.  The inspector is the default, and the one the
+// user picks sticks until the page is reloaded.
+type ViewName = "table" | "inspector" | "text"
+
+// setChildren gives parent these children, unless it has them already:
+// taking a scrolled element out and putting it back loses its place.
+function setChildren(parent: HTMLElement, ...children: Node[]) {
+  const kids = parent.childNodes
+  if (kids.length !== children.length || children.some((c, i) => kids[i] !== c)) parent.replaceChildren(...children)
+}
 
 function plural(n: number, word: string): string {
   return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`
@@ -118,7 +131,6 @@ export class App {
   private outcome: QueryOutcome | undefined
   // What made the results: Copy and Download run it again.
   private shown: (Ran & { inputFormat: string; files: readonly File[]; limit: number }) | undefined
-  private view: ViewName = "inspector"
   private userView: ViewName | undefined
   // A view for the current results only, e.g., the inspector for Superfuse.
   private resultView: ViewName | undefined
@@ -126,6 +138,16 @@ export class App {
   // Whether a query, Copy, or Download is running.
   private running = false
   private table = new TableView()
+  // The results the table shows, which it gets only when it's shown.
+  private tableResults: ResultSet | undefined
+  // What the Table shows when it can't show a table: the inspector, under a
+  // note when there's more than one shape or they're being counted.
+  private shapes = document.createElement("div")
+  private shapesNote = document.createElement("p")
+  // The results whose shapes the engine is counting.
+  private counting: ResultSet | undefined
+  // Why counting the shapes of some results failed.
+  private countError: { results: ResultSet; message: string } | undefined
   // The named types of the results, in a pane above the inspector.
   private types = new TypeExplorer($("type-explorer"), {
     onToggle: (open) => prefs.set("types", open ? "open" : "closed"),
@@ -148,6 +170,9 @@ export class App {
 
   constructor(engine: Engine) {
     this.engine = engine
+    this.shapes.className = "shapes"
+    this.shapesNote.className = "shapes-note"
+    this.shapes.append(this.shapesNote)
     this.restorePrefs()
     this.wire()
     this.renderFiles()
@@ -162,8 +187,6 @@ export class App {
     this.formatSelect.value = prefs.get("format") ?? "auto"
     const limit = prefs.get("limit")
     if (limit !== null && [...this.limitSelect.options].some((o) => o.value === limit)) this.limitSelect.value = limit
-    const view = prefs.get("view")
-    if (view === "table" || view === "inspector" || view === "text") this.userView = view
     // Expand all or Collapse all, whichever was used last, carries over.
     this.inspector.collapsed = prefs.get("expand") === "collapsed"
     this.types.open = prefs.get("types") === "open"
@@ -209,7 +232,6 @@ export class App {
       tab.addEventListener("click", () => {
         this.userView = tab.dataset.view as ViewName
         this.resultView = undefined
-        prefs.set("view", this.userView)
         this.showView()
       })
     }
@@ -415,16 +437,28 @@ export class App {
   // shows what ran, so the button also teaches the syntax.
   private superfuse() {
     if (!this.hasWork()) return
-    const text = addSuperfuse(this.query.value)
-    // Replace the text as typing would, so Undo brings back the old query.
-    // insertText fires an input event, which resizes and saves the query.
+    this.replaceQuery(addSuperfuse(this.query.value))
+    void this.run("inspector")
+  }
+
+  // fuse adds "fuse" to the query and runs it, for the Table's note about
+  // results of more than one shape.  fuse gives them one shape, so they
+  // show in the Table, and like Superfuse, the query box shows how.
+  private fuse() {
+    this.replaceQuery(addFuse(this.query.value))
+    void this.run()
+  }
+
+  // replaceQuery replaces the query's text as typing would, so Undo brings
+  // back the old query.  insertText fires an input event, which resizes and
+  // saves the query.
+  private replaceQuery(text: string) {
     this.query.focus()
     this.query.select()
     if (!document.execCommand("insertText", false, text)) {
       this.query.value = text
       this.query.dispatchEvent(new Event("input"))
     }
-    void this.run("inspector")
   }
 
   /** The Superfuse button needs files or a query to work on. */
@@ -439,6 +473,8 @@ export class App {
     document.body.classList.toggle("running", running)
     this.running = running
     this.updateExport(running)
+    // The Table may be waiting to count the shapes of the results.
+    if (!running) this.showView()
   }
 
   // updateExport enables Copy and Download, except while something runs,
@@ -459,10 +495,12 @@ export class App {
   // no limit, so the output has all of the results, not just the ones shown,
   // and comes straight from SuperDB (e.g., SUP with its type definitions).
   // A tabular format gets "| fuse", and a note says so when the results
-  // have more than one shape.  Running a query stops it, as does Stop.
+  // have more than one shape.  Running a query stops it, as does Stop.  It
+  // stops the Table's count of the shapes, which starts again after.
   private exportResults(copy: boolean) {
     const shown = this.shown
-    if (!shown || this.engine.busy) return
+    if (!shown || this.running) return
+    if (this.engine.busy) this.engine.stop()
     const f = exportFormat(this.exportSelect.value)
     if (copy && f.binary) return
     const { query, fused } = exportQuery(shown.program, f)
@@ -650,22 +688,27 @@ export class App {
     document.body.classList.remove("stale")
     document.body.classList.toggle("no-results", this.outcome === undefined)
     this.showDetail(undefined, -1)
-    // A sample of the first values picks the view, since there may be too
-    // many to look at all of them.
+    // A sample of the first values, since there may be too many to look at
+    // all of them.
     const sample = results?.head(SAMPLE) ?? []
     const shapes = new Set(sample.map((v) => v.type)).size
+    // A small result's sample is all of it, so it has all of its shapes.
+    if (results && results.length <= SAMPLE) results.shapes = shapes
     if (this.outcome && results) {
       const o = this.outcome
       const parts = [plural(results.length, "value")]
-      // The number of shapes is known only when the sample is all of the
-      // values.  (Counting them would mean decoding them all.)
+      // The status line gives the number of shapes only when the sample is
+      // all of the values.  (For more, the Table has the engine count them,
+      // but only when it's shown.)
       if (results.length <= SAMPLE && shapes > 1) parts.push(plural(shapes, "shape"))
       parts.push(`${formatMs(o.elapsedMs + o.decodeMs)}`)
       $("status").textContent = parts.join(" · ")
       $("status").title = `query ${formatMs(o.elapsedMs)}, reading results ${formatMs(o.decodeMs)}, ${formatBytes(results.bytes)} of BSUP`
     }
-    this.view = this.userView ?? bestView(sample, shapes)
-    this.table.setValues(source, results?.fusedTypes ?? [])
+    // The table gets the results when it's shown (see tableElement).
+    this.table.setValues(arraySource([]))
+    this.tableResults = undefined
+    this.countError = undefined
     this.inspector.setValues(source)
     this.types.setTypes(collectNamedTypes(results?.fusedTypes ?? [], sample))
     this.text.setValues(source)
@@ -681,21 +724,99 @@ export class App {
   }
 
   private showView() {
-    const view = this.resultView ?? this.userView ?? this.view
-    this.view = view
+    const view = this.resultView ?? this.userView ?? "inspector"
     for (const tab of document.querySelectorAll<HTMLButtonElement>(".tabs [data-view]")) {
       const on = tab.dataset.view === view
       tab.classList.toggle("active", on)
       tab.setAttribute("aria-selected", String(on))
     }
-    for (const el of document.querySelectorAll<HTMLElement>(".actions [data-for]")) {
-      el.hidden = el.dataset.for !== view
+    const el = view === "table" ? this.tableElement() : view === "inspector" ? this.inspector.el : this.text.el
+    // The inspector's buttons and Type Explorer go with it, also under the
+    // Table's note.
+    const inspecting = el === this.inspector.el || (el === this.shapes && this.inspector.el.parentElement === el)
+    for (const b of document.querySelectorAll<HTMLElement>(".actions [data-for]")) {
+      b.hidden = b.dataset.for !== (inspecting ? "inspector" : view)
     }
-    const el = view === "table" ? this.table.el : view === "inspector" ? this.inspector.el : this.text.el
     const container = $("view")
     if (container.firstChild !== el) container.replaceChildren(el)
-    this.types.el.hidden = view !== "inspector" || this.outcome === undefined
-    if (view !== "table") this.showDetail(undefined, -1)
+    this.types.el.hidden = !inspecting || this.outcome === undefined
+    if (el !== this.table.el) this.showDetail(undefined, -1)
+  }
+
+  // tableElement is what the Table shows.  As in zui, it shows results of
+  // one record shape, with a column for each field of that shape.  Values
+  // that aren't records aren't shown as a table, since its columns would be
+  // field names they don't have, so the inspector shows them instead.  For
+  // results of more than one shape, a note above it says how many there are
+  // and offers fuse.  Their number is often known from the results
+  // themselves (see ResultSet.shapes), and otherwise the engine counts them.
+  private tableElement(): HTMLElement {
+    const results = this.outcome?.results
+    if (!results) return this.table.el
+    if (results.shapes === undefined) {
+      if (this.countError?.results === results) {
+        this.shapesNote.className = "shapes-note error"
+        // The message may have SuperSQL in it, which paragraph shows as code.
+        this.shapesNote.replaceChildren(...paragraph(`Couldn't count the shapes of the results: ${this.countError.message}`).childNodes)
+        setChildren(this.shapes, this.shapesNote, this.inspector.el)
+        return this.shapes
+      }
+      void this.countShapes(results)
+      this.shapesNote.className = "shapes-note"
+      this.shapesNote.textContent = "Counting shapes…"
+      setChildren(this.shapes, this.shapesNote)
+      return this.shapes
+    }
+    // The values all have the first one's type.
+    const t = results.length > 0 ? results.get(0).type : undefined
+    if (results.shapes === 0 || (results.shapes === 1 && t && recordOf(t))) {
+      if (this.tableResults !== results) {
+        this.tableResults = results
+        this.table.setValues(results, t)
+      }
+      return this.table.el
+    }
+    if (results.shapes === 1) {
+      setChildren(this.shapes, this.inspector.el)
+      return this.shapes
+    }
+    const count = document.createElement("b")
+    count.textContent = `${results.shapes.toLocaleString()} Shapes`
+    const fuse = document.createElement("button")
+    fuse.type = "button"
+    fuse.className = "link"
+    fuse.textContent = "fuse"
+    fuse.addEventListener("click", () => this.fuse())
+    const b = document.createElement("b")
+    b.append(fuse)
+    this.shapesNote.className = "shapes-note warning"
+    this.shapesNote.replaceChildren(count, " — Filter or ", b, " to view results as one shape.")
+    setChildren(this.shapes, this.shapesNote, this.inspector.el)
+    return this.shapes
+  }
+
+  // countShapes has the engine count the shapes of results by reading their
+  // BSUP back, and then shows the Table again.  While a query, Copy, or
+  // Download runs, it waits, and setRunning shows the Table again after.
+  // Starting one of those stops it.
+  private async countShapes(results: ResultSet) {
+    if (this.running || this.counting === results) return
+    this.counting = results
+    try {
+      const file = new File([results.data], "results.bsup")
+      const o = await this.engine.run(shapesQuery(results.warnings.length > 0), [file], { format: "bsup", limit: 0 })
+      const n = Number((o.results.get(0).toJS() as { shapes: number | bigint }).shapes)
+      if (!(n > 0)) throw new Error(`unexpected result: ${o.results.get(0).toString()}`)
+      results.shapes = n
+    } catch (e) {
+      // A query that started meanwhile stopped the count, and it has
+      // results of its own.
+      if (e instanceof Cancelled) return
+      this.countError = { results, message: e instanceof Error ? e.message : String(e) }
+    } finally {
+      if (this.counting === results) this.counting = undefined
+    }
+    if (this.outcome?.results === results) this.showView()
   }
 
   private showDetail(v: Value | undefined, index: number) {
