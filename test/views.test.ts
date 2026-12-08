@@ -17,9 +17,8 @@ import {
   type Value,
 } from "@superdb/super-ts"
 import { TreeModel, PAGE, openText, typeText, typeTitle, valueTitle } from "../src/views/tree.ts"
-import { CellLookup, buildColumns, shapeCounts } from "../src/views/columns.ts"
+import { CellLookup, buildColumns } from "../src/views/columns.ts"
 import { cellText } from "../src/views/cells.ts"
-import { bestView } from "../src/views/choose.ts"
 
 const ctx = new TypeContext()
 const int = (n: number) => new IntValue(TypeInt64, n)
@@ -172,37 +171,37 @@ test("tree pages large containers", () => {
   assert.equal(rows.length, 1 + PAGE + 50 + 1)
 })
 
-test("columns merge shapes and flatten nested records", () => {
-  const a = rec([
-    ["id", int(1)],
-    ["user", rec([["name", str("ada")]])],
-  ])
-  const b = rec([
-    ["id", int(2)],
-    ["extra", str("x")],
-  ])
-  const values = [a, b, str("loose")]
-  const cols = buildColumns([...shapeCounts(values).keys()])
+test("columns flatten nested records", () => {
+  const values = [
+    rec([
+      ["id", int(1)],
+      ["user", rec([["name", str("ada")]])],
+    ]),
+    rec([
+      ["id", int(2)],
+      ["user", rec([["name", str("bob")]])],
+    ]),
+  ]
+  const cols = buildColumns(values[0].type)
   assert.deepEqual(
     cols.map((c) => c.label),
-    ["id", "user.name", "extra", "this"],
+    ["id", "user.name"],
   )
   const lookup = new CellLookup(cols)
   const cells = values.map((v) => cols.map((_, k) => lookup.cell(v, k)?.toString() ?? "-"))
   assert.deepEqual(cells, [
-    ["1", '"ada"', "-", "-"],
-    ["2", "-", '"x"', "-"],
-    ["-", "-", "-", '"loose"'],
+    ["1", '"ada"'],
+    ["2", '"bob"'],
   ])
+  // Only records have columns.
+  assert.deepEqual(buildColumns(str("loose").type), [])
+  assert.deepEqual(buildColumns(rec([]).type), [])
 })
 
-test("cell text and view choice", () => {
+test("cell text", () => {
   assert.equal(cellText(str("hi")), "hi")
   assert.equal(cellText(int(-3)), "-3")
   assert.equal(cellText(rec([["a", int(1)]])), "{a:1}")
-  assert.equal(bestView([rec([["a", int(1)]]), rec([["a", int(2)]])], 1), "table")
-  assert.equal(bestView([rec([["a", int(1)]])], 1), "inspector")
-  assert.equal(bestView([int(1), int(2)], 1), "inspector")
 })
 
 test("type values expand into the fields of their types", () => {
@@ -433,12 +432,18 @@ test("the tree builds rows only for the values it's asked about", () => {
   assert.ok(asked.size < 10, `asked for ${asked.size} values`)
 })
 
-test("columns come from fused types", () => {
+test("columns look through unions and options", () => {
+  // As in the output of fuse, where a field that only some values have is
+  // T|missing.
   const sub = ctx.record([field("x", TypeInt64)])
-  const f = ctx.super(ctx.union([TypeMissing, sub]))
-  const t = ctx.record([field("id", TypeString), field("p", f), field("q", ctx.super(ctx.union([TypeInt64, TypeMissing])))])
+  const t = ctx.record([
+    field("id", TypeString),
+    field("p", ctx.union([TypeMissing, sub])),
+    field("q", ctx.union([TypeInt64, TypeMissing])),
+    field("r", ctx.option(sub)),
+  ])
   assert.deepEqual(
-    buildColumns([t]).map((c) => c.label),
-    ["id", "p.x", "q"],
+    buildColumns(t).map((c) => c.label),
+    ["id", "p.x", "q", "r.x"],
   )
 })

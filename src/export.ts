@@ -1,7 +1,7 @@
 // Copy and Download: the formats results can be saved in, and the query
 // that makes them.  It has no DOM code so it can be tested in Node.
 
-import { addOperator } from "./query.ts"
+import { addFuse } from "./query.ts"
 
 export interface ExportFormat {
   /** SuperDB's name for the format, e.g., "csv". */
@@ -53,6 +53,6 @@ export function exportFormat(name: string | null): ExportFormat {
  */
 export function exportQuery(query: string, format: ExportFormat): { query: string; fused: boolean } {
   if (!format.tabular) return { query, fused: false }
-  const q = addOperator(query, "fuse", /(^|\|>?)\s*fuse$/)
+  const q = addFuse(query)
   return { query: q, fused: q !== query.replace(/[\s;]+$/, "").trim() }
 }

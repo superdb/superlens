@@ -1,5 +1,6 @@
 // Adding an operator to the end of the user's query, for the Superfuse
-// button and for downloads.  It has no DOM code so it can be tested in Node.
+// button, the Table's fuse link, and downloads.  It has no DOM code so it
+// can be tested in Node.
 
 /**
  * query with op added to the end as another pipe stage, or op alone if the
@@ -17,4 +18,9 @@ export function addOperator(query: string, op: string, ends: RegExp): string {
   // A -- comment would swallow anything after it on the same line.
   const sep = q.includes("\n") || q.includes("--") ? "\n| " : " | "
   return q + sep + op
+}
+
+/** query with "fuse" added to the end, unless it already ends with fuse. */
+export function addFuse(query: string): string {
+  return addOperator(query, "fuse", /(^|\|>?)\s*fuse$/)
 }

@@ -750,7 +750,8 @@ body.running .status::before {
   font: 12px/1.5 var(--mono-font);
   white-space: pre-wrap;
 }
-.message code {
+.message code,
+.shapes-note code {
   font-family: var(--mono-font);
   font-size: 12px;
   padding: 1px 4px;
@@ -778,6 +779,55 @@ body.running .status::before {
 }
 .view > * {
   flex: 1;
+}
+
+/* What the Table shows for results of more than one shape: a note that
+   says how many there are, with the inspector beneath, as in zui. */
+.shapes {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.shapes > .vlist {
+  flex: 1;
+  min-height: 0;
+}
+.shapes-note {
+  flex: none;
+  margin: 0;
+  padding: 0 16px;
+  background: var(--chrome-color);
+  border-bottom: 1px solid var(--border-color);
+  font: 13px/32px var(--ui-font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The note about more than one shape is what the user came to the Table
+   for, so it's colored like a warning to stand out from the inspector. */
+.shapes-note.warning {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+/* An error says why and what to do, so it wraps rather than being cut off. */
+.shapes-note.error {
+  padding-block: 6px;
+  line-height: 20px;
+  white-space: normal;
+  background: var(--error-bg);
+  color: var(--error-fg);
+}
+.shapes-note button.link {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-weight: inherit;
+  color: var(--primary-color);
+  text-decoration: underline;
 }
 
 body.stale .view {

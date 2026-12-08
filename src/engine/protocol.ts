@@ -42,7 +42,7 @@ export type FromWorker =
   | { type: "ready"; version: string; module?: WebAssembly.Module }
   | { type: "load-error"; message: string }
   | { type: "inputs-done"; id: number }
-  | { type: "result"; id: number; bsup: Uint8Array; elapsedMs: number }
+  | { type: "result"; id: number; bsup: Uint8Array<ArrayBuffer>; elapsedMs: number }
   // Text formats come back as a string and binary ones as bytes.
   | { type: "exported"; id: number; output: string | Uint8Array<ArrayBuffer> }
   | { type: "error"; id: number; message: string }
