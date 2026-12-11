@@ -253,3 +253,40 @@ test("a SQL query can name an open file", async ({ page }) => {
   await expectStatus(page, /^1 value · /)
   await expect(await supLines(page)).toHaveText(["{c:2}"])
 })
+
+// A file's extension decides its format, so a Format menu choice left from
+// other files doesn't stop the sample or a BSUP file from opening.
+test("the Format menu doesn't change how a file with a recognized extension is read", async ({ page }) => {
+  await page.locator("#format-select").selectOption("bsup")
+  await page.locator("#sample-button").click()
+  await expectStatus(page, /^7 values · /)
+  const bsup = readFileSync(await (await download(page, "bsup")).path())
+
+  await open(page)
+  await page.locator("#query").fill("count()")
+  await page.locator("#format-select").selectOption("json")
+  await page.locator("#file-input").setInputFiles([
+    { name: "results.bsup", mimeType: "application/octet-stream", buffer: bsup },
+    { name: "a.json", mimeType: "application/json", buffer: Buffer.from('{"x":1}\n{"x":2}\n') },
+  ])
+  await expect(await supLines(page)).toHaveText(["9"])
+  await expectStatus(page, /^1 value · /)
+})
+
+// A file without a recognized extension is read in the format the Format
+// menu says, and auto-detect detects it.  Files with a recognized extension
+// opened with it are still read by their extension, even two of the same
+// name.
+test("a file without a recognized extension is read as the Format menu says", async ({ page }) => {
+  await page.locator("#query").fill("aggregate count() by t:=typeof(this) | sort count")
+  await page.locator("#file-input").setInputFiles({ name: "events", mimeType: "application/octet-stream", buffer: Buffer.from('{"x":1}\n{"x":2}\n') })
+  await expect(await supLines(page)).toHaveText(["{t:<{x:int64}>,count:2}"])
+  await page.locator("#format-select").selectOption("line")
+  await expect(await supLines(page)).toHaveText(["{t:<string>,count:2}"])
+
+  await page.locator("#file-input").setInputFiles([
+    { name: "a.json", mimeType: "application/json", buffer: Buffer.from('{"x":3}\n') },
+    { name: "a.json", mimeType: "application/json", buffer: Buffer.from('{"x":4}\n{"x":5}\n{"x":6}\n') },
+  ])
+  await expect(await supLines(page)).toHaveText(["{t:<string>,count:2}", "{t:<{x:int64}>,count:4}"])
+})

@@ -36,10 +36,15 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
   each query needs them, so they can be larger than the 4 GB of memory the
   engine has (a query's results still have to fit). If a file changes after
   you open it, open it again.
-* **Formats** are detected automatically: JSON (including NDJSON), CSV, TSV,
-  Parquet, SUP, BSUP, Arrow IPC streams, Zeek logs, and plain lines of text.
-  If detection guesses wrong, choose the format from the *Format* menu (it
-  applies to every file).
+* **Formats** come from file extensions: `.json` (also `.jsonl` and
+  `.ndjson`), `.csv`, `.tsv`, `.parquet`, `.sup`, `.bsup`, `.arrows` (Arrow
+  IPC streams), and `.txt` or `.text` (lines of text), also gzipped (e.g.,
+  `data.json.gz`, but not Parquet). A file with any other extension (e.g.,
+  `.log`) or none is read in the format chosen from the *Format* menu, and
+  its format is detected when the menu says *auto-detect*. The menu never
+  changes how a file with a recognized extension is read. To read one in
+  another format, name the format in the query, e.g.,
+  `from 'data.txt' (format json)`.
 * **With no query, everything is shown.** Every value in every file appears,
   so a single JSON document shows up as one value in the inspector.
 * **Type a query** and press Enter to run it (Shift+Enter adds a new line).
@@ -128,6 +133,10 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
     worker). So files don't have to fit in the engine's memory, Parquet
     (which needs random access) works, and queries can refer to files by
     name.
+  * A file's extension decides its format, and the Format menu applies only
+    to files without a recognized extension (the engine's `DefaultFormat`),
+    which are auto-detected by default. `super -i` is the other way around:
+    it overrides every file's extension.
   * JSON is read in batches of up to 1,024 values, not `super`'s 10,240, so
     files of records the size of GitHub Archive events (about 20 KB each)
     don't use up the engine's memory.
@@ -320,10 +329,13 @@ e2e/                      browser smoke tests (Playwright; settings in playwrigh
 * **The wasm build fails.** The engine compiles against your super checkout.
   If super's internal APIs have changed, `wasm/main.go` may need updating.
   It uses `parser.ParseText`, `storage.NewInternalEngine`,
-  `exec.NewEnvironment`, `compiler.NewCompilerWithEnv`,
-  `runtime.CompileQuery`, `queryio.NewBSUPWriter`, and
-  `expr.NewSuperDefuse` (for Copy and Download).
-* **A file is read in the wrong format.** Pick the format from the *Format*
-  menu.
+  `exec.NewEnvironment` (and its `DefaultFormat`),
+  `compiler.NewCompilerWithEnv`, `runtime.CompileQuery`,
+  `queryio.NewBSUPWriter`, and `expr.NewSuperDefuse` (for Copy and
+  Download).
+* **A file is read in the wrong format.** If its extension isn't one of
+  those listed under *Formats*, pick its format from the *Format* menu.
+  Otherwise, name the format in the query, e.g.,
+  `from 'data.txt' (format json)`.
 * **The page gets slow with huge results.** Lower *Show*, or aggregate in the
   query (`count() by ...`, `head`, `where`).

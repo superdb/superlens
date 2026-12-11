@@ -666,7 +666,7 @@ export class App {
   private bugDetails(output: string, ran?: Ran): string {
     const fence = "```"
     return [
-      `SuperDB ${this.engine.version} in SuperLens (input format: ${ran?.format ?? "unknown"})`,
+      `SuperDB ${this.engine.version} in SuperLens (Format menu: ${ran?.format ?? "unknown"})`,
       "",
       "Query:",
       "",

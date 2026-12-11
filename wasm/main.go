@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"runtime/debug"
 	"strings"
 	"syscall/js"
@@ -267,15 +268,19 @@ func uniquePath(name string, seen map[string]bool) (string, error) {
 	for k := 1; ; k++ {
 		candidate := name
 		if k > 1 {
-			candidate = fmt.Sprintf("%s (%d)", name, k)
+			// Number the name before its extension, which decides its
+			// format (e.g., "data (2).json.gz").
+			stem := strings.TrimSuffix(name, ".gz")
+			ext := path.Ext(stem) + name[len(stem):]
+			candidate = fmt.Sprintf("%s (%d)%s", name[:len(name)-len(ext)], k, ext)
 		}
 		u, err := storage.ParseURI(candidate)
 		if err != nil {
 			return "", fmt.Errorf("input %q: %w", name, err)
 		}
-		if path := u.String(); !seen[path] {
-			seen[path] = true
-			return path, nil
+		if p := u.String(); !seen[p] {
+			seen[p] = true
+			return p, nil
 		}
 	}
 }
@@ -302,9 +307,9 @@ func runQuery(o opts, eng storage.Engine, paths []string, scan bool) ([]byte, bo
 		parsed.PrependFileScan(paths)
 	}
 	env := exec.NewEnvironment(eng, nil)
-	if f := o.InputFormat; f != "" && f != "auto" {
-		env.ReaderOpts.Format = f
-	}
+	// The Format menu applies only to files whose extension doesn't imply a
+	// format.
+	env.DefaultFormat = o.InputFormat
 	env.ReaderOpts.InputCap = jsonBatchValues
 	ctx := context.Background()
 	sctx := super.NewContext()
