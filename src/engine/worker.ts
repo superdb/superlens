@@ -49,10 +49,13 @@ function failed(id: number, e: unknown) {
   const message = errorMessage(e)
   if (e instanceof Error && e.cause instanceof WebAssembly.RuntimeError) {
     // Running out of memory doesn't panic, except when asking for more than
-    // 2 GB at once ("capacity overflow").  Any other panic is a bug, even if
-    // superdb_wasm.js says "out of memory", as it does for any crash when the
-    // engine has nearly 4 GB, which an earlier query may have used.
-    const outOfMemory = panicked ? panicked.includes("capacity overflow") : message.startsWith("out of memory")
+    // 2 GB at once ("capacity overflow") or for more stack ("unable to
+    // allocate stack").  Any other panic is a bug, even if superdb_wasm.js
+    // says "out of memory", as it does for any crash when the engine has
+    // nearly 4 GB, which an earlier query may have used.
+    const outOfMemory = panicked
+      ? /capacity overflow|unable to allocate stack/.test(panicked)
+      : message.startsWith("out of memory")
     post({ type: "crashed", id, outOfMemory, output: panicked || message })
   } else {
     post({ type: "error", id, message })
