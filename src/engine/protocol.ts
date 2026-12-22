@@ -2,12 +2,10 @@
 
 export interface LoadRequest {
   type: "load"
-  /** URL of Go's wasm_exec.js. */
-  execURL: string
-  /** URL of super.wasm (used when module isn't given). */
+  /** URL of superdb_wasm.js, the JavaScript that loads super.wasm. */
+  glueURL: string
+  /** URL of super.wasm. */
   wasmURL: string
-  /** A module compiled by an earlier worker, to skip fetching and compiling. */
-  module?: WebAssembly.Module
 }
 
 export interface InputsRequest {
@@ -39,14 +37,13 @@ export type ToWorker = LoadRequest | InputsRequest | RunRequest | ExportRequest
 
 export type FromWorker =
   | { type: "progress"; loaded: number; total: number }
-  | { type: "ready"; version: string; module?: WebAssembly.Module }
+  | { type: "ready"; version: string }
   | { type: "load-error"; message: string }
   | { type: "inputs-done"; id: number }
   | { type: "result"; id: number; bsup: Uint8Array<ArrayBuffer>; elapsedMs: number }
   // Text formats come back as a string and binary ones as bytes.
   | { type: "exported"; id: number; output: string | Uint8Array<ArrayBuffer> }
   | { type: "error"; id: number; message: string }
-  // The Go program exited, so the worker can't run anything else.  output
-  // is what Go printed about why (e.g., "fatal error: out of memory" or
-  // "panic: ...", followed by goroutine stacks).
-  | { type: "crashed"; outOfMemory: boolean; output: string }
+  // The request ended the engine.  output is what's known about why: a
+  // panic's message or superdb_wasm.js's error.
+  | { type: "crashed"; id: number; outOfMemory: boolean; output: string }

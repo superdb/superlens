@@ -1,7 +1,7 @@
 // SuperLens: open files, query them with SuperSQL, and look at the results.
 
 import { recordOf, type Value } from "@superdb/super-ts"
-import { Cancelled, Engine, EngineCrashed, EngineProblem, type QueryOutcome } from "./engine/engine.ts"
+import { Cancelled, Engine, EngineCrashed, type QueryOutcome } from "./engine/engine.ts"
 import { sup, toJSON } from "./views/cells.ts"
 import { EXPORT_FORMATS, exportFormat, exportQuery } from "./export.ts"
 import { addFuse } from "./query.ts"
@@ -425,7 +425,7 @@ export class App {
         $("status").textContent = "Stopped"
       } else {
         $("status").textContent = this.outcome ? "Showing the previous results" : ""
-        this.showMessages([], e instanceof EngineProblem ? e : e instanceof Error ? e.message : String(e), ran)
+        this.showMessages([], e instanceof EngineCrashed ? e : e instanceof Error ? e.message : String(e), ran)
       }
     } finally {
       if (seq === this.runSeq) this.setRunning(false)
@@ -566,10 +566,10 @@ export class App {
   // failed, fused says whether fuse was added to the query, and ran is what
   // the query ran with, for a bug report.
   private exportError(e: unknown, what: string, fused: boolean, ran: Ran): HTMLElement {
-    if (e instanceof EngineProblem) {
-      const div = this.problemMessage(e, ran)
+    if (e instanceof EngineCrashed) {
+      const div = this.crashMessage(e, ran)
       div.prepend(paragraph(`${what}.`))
-      if (e instanceof EngineCrashed && e.outOfMemory) {
+      if (e.outOfMemory) {
         div.append(paragraph("Copy and Download include all of the results, not just the ones shown, so they can need more memory than showing them."))
       }
       return div
@@ -601,13 +601,13 @@ export class App {
 
   // showMessages shows an error and warnings above the results.  Errors from
   // the engine are in a fixed-width font, since they can point at a column of
-  // the query.  An engine crash or panic is described in the app's own words
-  // instead.  ran is what the query that got the error ran with.
-  private showMessages(warnings: string[], error: string | EngineProblem | undefined, ran?: Ran) {
+  // the query.  An engine crash is described in the app's own words instead.
+  // ran is what the query that got the error ran with.
+  private showMessages(warnings: string[], error: string | EngineCrashed | undefined, ran?: Ran) {
     const box = $("messages")
     const items: HTMLElement[] = []
-    if (error instanceof EngineProblem) {
-      items.push(this.problemMessage(error, ran))
+    if (error instanceof EngineCrashed) {
+      items.push(this.crashMessage(error, ran))
     } else if (error) {
       const pre = document.createElement("pre")
       pre.className = "message error"
@@ -623,16 +623,16 @@ export class App {
     box.replaceChildren(...items)
   }
 
-  // problemMessage describes an engine crash or panic.  Except for running
-  // out of memory, these are bugs in SuperDB, so it asks for a report and
-  // shows what Go printed, collapsed to its first line.  The link to GitHub
-  // doesn't fill in the issue, which would send the query to GitHub as soon
-  // as it's clicked.  "Copy details" lets the user choose what to paste.
-  private problemMessage(e: EngineProblem, ran?: Ran): HTMLElement {
+  // crashMessage describes an engine crash.  Except for running out of
+  // memory, these are bugs in SuperDB, so it asks for a report and shows
+  // what the engine said.  The link to GitHub doesn't fill in the issue,
+  // which would send the query to GitHub as soon as it's clicked.  "Copy
+  // details" lets the user choose what to paste.
+  private crashMessage(e: EngineCrashed, ran?: Ran): HTMLElement {
     const div = document.createElement("div")
     div.className = "message error prose"
     div.append(paragraph(e.message))
-    if (e instanceof EngineCrashed && e.outOfMemory) return div
+    if (e.outOfMemory) return div
 
     const link = document.createElement("a")
     link.href = newIssueURL
@@ -650,9 +650,8 @@ export class App {
 
     if (e.output) {
       const details = document.createElement("details")
-      // Go may print diagnostics ("runtime: ...") before saying what failed.
       const summary = document.createElement("summary")
-      summary.textContent = e.output.match(/^(panic|fatal error): .*$/m)?.[0] ?? e.output.split("\n", 1)[0]
+      summary.textContent = e.output.split("\n", 1)[0]
       const pre = document.createElement("pre")
       pre.textContent = e.output
       details.append(summary, pre)

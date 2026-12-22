@@ -1,6 +1,6 @@
 // Builds SuperLens into dist/:
 //
-//   dist/super.wasm, dist/wasm_exec.js   the query engine (scripts/build-wasm.sh)
+//   dist/super.wasm, dist/superdb_wasm.js   the query engine (scripts/build-wasm.sh)
 //   dist/vendor/super-ts/                super-ts, compiled from SUPER_TS
 //   dist/app/                            the app, compiled from src/
 //   dist/index.html, style.css, ...      copied from public/
@@ -54,8 +54,8 @@ if (!existsSync(join(superTS, "src/index.ts"))) {
 mkdirSync(dist, { recursive: true })
 if (!appOnly) {
   execFileSync("sh", [join(root, "scripts/build-wasm.sh")], { cwd: root, stdio: "inherit" })
-} else if (!existsSync(join(dist, "super.wasm"))) {
-  console.warn("build: dist/super.wasm is missing; run `npm run build:wasm` to build the query engine")
+} else if (!["super.wasm", "superdb_wasm.js"].every((f) => existsSync(join(dist, f)))) {
+  console.warn("build: the query engine is missing from dist/; run `npm run build:wasm` to build it")
 }
 
 rmSync(join(dist, "app"), { recursive: true, force: true })
