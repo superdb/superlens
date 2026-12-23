@@ -115,28 +115,27 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
  │                                                                       │
  │  app (src/app.ts)              engine worker (src/engine/worker.ts)   │
  │  ┌──────────────────┐  files   ┌───────────────────────────────────┐  │
- │  │ files, query box │ ───────► │ super.wasm (wasm/main.go)          │  │
- │  │                  │  query   │  SuperDB compiler + runtime        │  │
- │  │ table, inspector │ ◄─────── │  reads the files in pieces         │  │
- │  │ SUP views        │   BSUP   │  writes results as BSUP            │  │
+ │  │ files, query box │ ───────► │ super.wasm (crates/superdb-wasm)  │  │
+ │  │                  │  query   │  SuperDB compiler + runtime       │  │
+ │  │ table, inspector │ ◄─────── │  reads the files in pieces        │  │
+ │  │ SUP views        │   BSUP   │  writes results as BSUP           │  │
  │  └──────────────────┘          └───────────────────────────────────┘  │
  │     ▲ decodes and defuses just the values on screen, with super-ts    │
  └───────────────────────────────────────────────────────────────────────┘
 ```
 
-* **The engine** (`wasm/main.go`) is a small Go program built against your
-  checkout of the [super repo](https://github.com/superdb/super). It's
-  adapted from the playground in super's book (`book/super-example`) with
-  these changes:
+* **The engine** is built from `crates/superdb-wasm` in your checkout of the
+  [super repo](https://github.com/superdb/super), which also builds the
+  engine for the playground in SuperDB's docs. SuperLens uses it this way:
   * Inputs are a list of named files that the engine reads in pieces as it
     needs them, straight from the browser (with `FileReaderSync` in the
     worker). So files don't have to fit in the engine's memory, Parquet
     (which needs random access) works, and queries can refer to files by
     name.
   * A file's extension decides its format, and the Format menu applies only
-    to files without a recognized extension (the engine's `DefaultFormat`),
-    which are auto-detected by default. `super -i` is the other way around:
-    it overrides every file's extension.
+    to files without a recognized extension, which are auto-detected by
+    default. `super -i` is the other way around: it overrides every file's
+    extension.
   * JSON is read in batches of up to 1,024 values, not `super`'s 10,240, so
     files of records the size of GitHub Archive events (about 20 KB each)
     don't use up the engine's memory.
@@ -157,8 +156,9 @@ HTML, JavaScript, CSS, and the query engine (`super.wasm`).
     BSUP, which keeps the super values as `super -f bsup` does.)
   * There's a result limit that sends a warning when it's reached.
 * **The worker** loads the engine and runs queries off the main thread, so
-  the page stays responsive. Stopping a query replaces the worker, reusing
-  the already-compiled engine.
+  the page stays responsive. Stopping a query replaces the worker. So does a
+  query that ends the engine, by running out of memory or hitting a bug, so
+  the next query works.
 * **The results** (`src/results.ts`) keep the BSUP and decode values only
   when a view asks for them. They use these parts of
   [super-ts](https://github.com/superdb/super-ts):
@@ -199,8 +199,25 @@ that browsers load directly, and the site has no runtime dependencies.
 
 ### Prerequisites
 
-* **Go 1.27 or later**, the version super's `go.mod` requires, to build the
-  engine.
+* **Rust**, to build the engine, with the WebAssembly target and
+  `wasm-bindgen`:
+
+  ```sh
+  rustup target add wasm32-unknown-unknown
+  cargo install wasm-bindgen-cli --version 0.2.130 --locked
+  ```
+
+  The version must be the one in super's `crates/superdb-wasm/Cargo.toml`.
+  If it isn't, the build says which one it needs.
+* **clang**, for some C code in the engine. Apple's can't build WebAssembly,
+  so on a Mac, use Homebrew's:
+
+  ```sh
+  brew install llvm
+  export CC_wasm32_unknown_unknown="$(brew --prefix llvm)/bin/clang"
+  export AR_wasm32_unknown_unknown="$(brew --prefix llvm)/bin/llvm-ar"
+  ```
+* **binaryen** (optional), whose `wasm-opt` makes the engine smaller.
 * **Node.js 22.18 or later**, for the build scripts and tests.
 * Checkouts of **super** and **super-ts** next to this repo:
 
@@ -222,10 +239,10 @@ npm run serve        # serves dist/ at http://localhost:8080/
 
 `npm run build` does the following:
 
-1. Builds `dist/super.wasm` by compiling `wasm/main.go` from inside the super
-   repo (`scripts/build-wasm.sh`), so it uses that checkout and its `go.mod`.
-   It also copies Go's `wasm_exec.js` into `dist/`. This step takes a minute
-   or so and, the first time, needs the network to download Go modules.
+1. Builds the engine, `dist/super.wasm`, and the JavaScript that loads it,
+   `dist/superdb_wasm.js`, with the super repo's own build script
+   (`scripts/build-wasm.sh` runs it). This step takes a minute or so and, the
+   first time, needs the network to download Rust crates.
 2. Compiles super-ts's main entry point (`src/index.ts` and what it imports)
    from `SUPER_TS` into `dist/vendor/super-ts/`.
 3. Compiles the app from `src/` into `dist/app/`, pointing its super-ts
@@ -289,7 +306,7 @@ contents of `dist/`. Some things to configure:
   set these headers yourself. The policy is also in `index.html` as a
   `<meta>` tag, but the HTTP header covers the worker too.
 * **`super.wasm` must be served as `application/wasm`.**
-* **Compression.** `super.wasm` is large (about 90 MB uncompressed, 16 MB
+* **Compression.** `super.wasm` is large (about 9 MB uncompressed, 3 MB
   with gzip), so make sure the host serves it compressed with gzip or
   brotli. Browsers cache it after the first visit.
 * **No server code and no cookies are needed.** SuperLens never calls an API.
@@ -297,7 +314,6 @@ contents of `dist/`. Some things to configure:
 ## Project layout
 
 ```
-wasm/main.go              the engine (Go, built against the super repo)
 src/main.ts               entry point
 src/app.ts                the app: files, query, views, status
 src/engine/engine.ts      runs queries in the worker
@@ -323,16 +339,12 @@ e2e/                      browser smoke tests (Playwright; settings in playwrigh
 ## Troubleshooting
 
 * **"The query engine failed to load."** Check that `dist/super.wasm` and
-  `dist/wasm_exec.js` exist and are served as `application/wasm` and
-  JavaScript. `wasm_exec.js` must come from the same Go version that built
-  `super.wasm`; `npm run build:wasm` copies the matching one.
-* **The wasm build fails.** The engine compiles against your super checkout.
-  If super's internal APIs have changed, `wasm/main.go` may need updating.
-  It uses `parser.ParseText`, `storage.NewInternalEngine`,
-  `exec.NewEnvironment` (and its `DefaultFormat`),
-  `compiler.NewCompilerWithEnv`, `runtime.CompileQuery`,
-  `queryio.NewBSUPWriter`, and `expr.NewSuperDefuse` (for Copy and
-  Download).
+  `dist/superdb_wasm.js` exist and are served as `application/wasm` and
+  JavaScript. They must come from the same build, which `npm run build:wasm`
+  takes care of.
+* **The wasm build fails.** Check the tools under
+  [Prerequisites](#prerequisites). On a Mac, linking errors that mention
+  `psm` or `stacker` mean that Apple's clang was used.
 * **A file is read in the wrong format.** If its extension isn't one of
   those listed under *Formats*, pick its format from the *Format* menu.
   Otherwise, name the format in the query, e.g.,

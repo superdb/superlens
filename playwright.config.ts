@@ -24,7 +24,7 @@ export default defineConfig({
   testDir: "e2e",
   // Each test's page loads its own copy of the engine, so run one at a time.
   workers: 1,
-  // Loading the engine (about 90 MB) can take a while on a slow machine.
+  // Loading the engine (about 9 MB) can take a while on a slow machine.
   timeout: 120_000,
   expect: { timeout: 30_000 },
   forbidOnly: !!process.env.CI,

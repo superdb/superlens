@@ -2,16 +2,9 @@
 // thread so a long query doesn't freeze the page.  The engine reads files
 // here, in the browser, a piece at a time as queries need them; nothing is
 // sent over the network.  The only fetches are for the engine itself
-// (super.wasm and wasm_exec.js), from the same site as the app.
+// (super.wasm and superdb_wasm.js), from the same site as the app.
 
 import type { FromWorker, ToWorker } from "./protocol.ts"
-
-interface GoRuntime {
-  importObject: WebAssembly.Imports
-  run(instance: WebAssembly.Instance): Promise<void>
-  /** Called by wasm_exec.js when the Go program exits. */
-  exit: (code: number) => void
-}
 
 interface Input {
   name: string
@@ -23,7 +16,9 @@ interface Input {
 // FileReaderSync is only in workers, and tsconfig uses the DOM library.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer } }
 
-interface SuperLensWasm {
+/** The parts of superdb_wasm.js (see crates/superdb-wasm in super) used here. */
+interface SuperWasm {
+  default(options: { module_or_path: WebAssembly.Module }): Promise<unknown>
   setInputs(inputs: Input[]): number
   run(args: {
     program: string
@@ -36,103 +31,35 @@ interface SuperLensWasm {
   version(): string
 }
 
-type GoGlobal = typeof globalThis & {
-  Go?: new () => GoRuntime
-  __go_wasm__?: Record<string, unknown>
-  fs?: { writeSync(fd: number, buf: Uint8Array): number }
+let api: SuperWasm | undefined
+
+// The engine calls this with a panic's message ("panic: ...") before the
+// panic ends it.  It's kept so the app can show it for a bug report.
+let panicked = ""
+;(globalThis as { __superdb_panic__?: (message: string) => void }).__superdb_panic__ = (message) => {
+  panicked = message
+  console.error(message)
 }
 
-const g = globalThis as GoGlobal
-let api: SuperLensWasm | undefined
-
-// exited is set when the Go program exits.  The engine's main never returns,
-// so this means it crashed, e.g., because it ran out of memory (WebAssembly
-// gives it at most 4 GB) or a goroutine panicked.  After that, wasm_exec.js
-// can't call into Go, and its calls fail with errors that don't say what
-// happened (e.g., "Cannot read properties of undefined (reading 'exports')").
-let exited = false
-
-// Go writes to stdout and stderr through the fs object that wasm_exec.js
-// sets up, which logs each line to the console.  The start of each
-// request's output is kept here so that if Go crashes, the app can say why.
-// When Go crashes, it says why first and then prints the stack of every
-// goroutine, which can be hundreds of megabytes (e.g., when it runs out of
-// memory while encoding many columns at once).  Logging all of that takes
-// the browser minutes, so only the start of the output is logged.  The
-// limit also keeps a bug report short enough for a GitHub issue.
-const maxOutput = 32 * 1024
-let output = ""
-let outputDropped = false
-
-function captureOutput() {
-  const fs = g.fs
-  if (!fs) return
-  const writeSync = fs.writeSync.bind(fs)
-  const decoder = new TextDecoder()
-  fs.writeSync = (fd, buf) => {
-    if (output.length < maxOutput) {
-      output += decoder.decode(buf, { stream: true })
-      return writeSync(fd, buf)
-    }
-    if (!outputDropped) {
-      outputDropped = true
-      console.log("(SuperLens dropped the rest of the query engine's output)")
-    }
-    return buf.length
-  }
-}
-
-// crashed tells the app that the Go program exited or is broken, quoting
-// what Go printed from its first line about the crash (e.g., "fatal error:
-// out of memory", which "runtime: out of memory: ..." precedes, or
-// "panic: ...").  If Go printed nothing, err (see isBroken) says what failed.
-function crashed(err?: unknown) {
-  if (exited) return
-  exited = true
-  const start = output.search(/^(runtime: |fatal error: |panic: )/m)
-  let text = (start >= 0 ? output.slice(start) : output).trim()
-  if (outputDropped) text += "\n... (the rest was dropped)"
-  if (!text && err instanceof Error) text = `${err.name}: ${err.message}`
-  post({ type: "crashed", outOfMemory: /out of memory/.test(text), output: text })
-}
-
-// isBroken is true for an error that leaves the Go program unusable even
-// though it hasn't exited: a WebAssembly trap, such as "memory access out of
-// bounds", or the browser's own stack overflow (a RangeError, or in Firefox,
-// "InternalError: too much recursion").  Go can't recover from these, and a
-// later call may fail in a confusing way (e.g., "fatal error: bad sweepgen
-// in refill"), so they're crashes.  (A runaway recursion can end in either
-// of these or in a fatal error from Go, from one run to the next.)  Errors
-// from queries come from Go as plain Errors, including errors from the read
-// functions that the engine calls to read files.  Only errors from calls into
-// Go should be checked, since the worker's own code can throw a RangeError
-// (e.g., when it can't allocate memory).
-function isBroken(e: unknown): boolean {
-  return (
-    e instanceof WebAssembly.RuntimeError ||
-    e instanceof RangeError ||
-    (e instanceof Error && e.name === "InternalError")
-  )
-}
-
-// An error like that can also escape from the Go program's own callbacks,
-// or from starting it (go.run).  Once the Go program has crashed, errors that
-// the dead program causes would reach the app as worker errors, so they're
-// dropped.  The crashed message covers them.
-self.addEventListener("error", (ev) => {
-  if (isBroken(ev.error)) crashed(ev.error)
-  if (exited) ev.preventDefault()
-})
-self.addEventListener("unhandledrejection", (ev) => {
-  if (isBroken(ev.reason)) crashed(ev.reason)
-  if (exited) ev.preventDefault()
-})
-
-// failed reports an error from a request, unless it means that the engine
-// crashed.
+// failed reports an error from a request.  When a query ends the engine by
+// running out of memory or panicking, superdb_wasm.js throws an error whose
+// cause is the WebAssembly error that ended it.  A query's own errors have
+// no cause.
 function failed(id: number, e: unknown) {
-  if (isBroken(e)) crashed(e)
-  else if (!exited) post({ type: "error", id, message: errorMessage(e) })
+  const message = errorMessage(e)
+  if (e instanceof Error && e.cause instanceof WebAssembly.RuntimeError) {
+    // Running out of memory doesn't panic, except when asking for more than
+    // 2 GB at once ("capacity overflow") or for more stack ("unable to
+    // allocate stack").  Any other panic is a bug, even if superdb_wasm.js
+    // says "out of memory", as it does for any crash when the engine has
+    // nearly 4 GB, which an earlier query may have used.
+    const outOfMemory = panicked
+      ? /capacity overflow|unable to allocate stack/.test(panicked)
+      : message.startsWith("out of memory")
+    post({ type: "crashed", id, outOfMemory, output: panicked || message })
+  } else {
+    post({ type: "error", id, message })
+  }
 }
 
 function post(msg: FromWorker, transfer: Transferable[] = []) {
@@ -179,86 +106,27 @@ async function fetchWithProgress(url: string): Promise<Uint8Array<ArrayBuffer>> 
   return out
 }
 
-// Go's wasm_exec.js stubs out the process object in browsers, and its stub
-// has no working directory, so a query's relative file names (from
-// 'data.json') can't be resolved.  This stub is the same except that the
-// working directory is the root, where the inputs are registered.
-function stubProcess() {
-  const enosys = () => Object.assign(new Error("not implemented"), { code: "ENOSYS" })
-  ;(globalThis as Record<string, unknown>).process ??= {
-    getuid: () => -1,
-    getgid: () => -1,
-    geteuid: () => -1,
-    getegid: () => -1,
-    getgroups: () => {
-      throw enosys()
-    },
-    pid: -1,
-    ppid: -1,
-    umask: () => {
-      throw enosys()
-    },
-    cwd: () => "/",
-    chdir: () => {
-      throw enosys()
-    },
-  }
-}
-
+// load loads both of the engine's files, which must come from the same build.
+// So a replacement worker (after a query is stopped) isn't given the module an
+// earlier one compiled: the site may have a new build by then.  Loading it
+// again takes little time when the browser has it cached.
 async function load(req: Extract<ToWorker, { type: "load" }>) {
-  stubProcess()
-  await import(req.execURL)
-  if (!g.Go) throw new Error("wasm_exec.js did not define Go")
-  captureOutput()
-  // golang-wasm (used by the engine's main) publishes its functions on
-  // __go_wasm__ and calls __wrapper__ to adapt them.
-  g.__go_wasm__ = {
-    __wrapper__:
-      (fn: (...args: unknown[]) => { error?: unknown; result?: unknown }) =>
-      (...args: unknown[]) => {
-        const r = fn(...args)
-        if (r.error instanceof Error) throw r.error
-        return r.result
-      },
-  }
-  const module = req.module ?? (await WebAssembly.compile(await fetchWithProgress(req.wasmURL)))
-  const go = new g.Go()
-  go.exit = () => crashed()
-  const instance = await WebAssembly.instantiate(module, go.importObject)
-  void go.run(instance)
-  const exports = g.__go_wasm__ as Record<string, unknown>
-  for (let k = 0; typeof exports.run !== "function"; k++) {
-    if (exited) return
-    if (k > 1000) throw new Error("the engine did not start")
-    await new Promise((r) => setTimeout(r, 5))
-  }
-  api = exports as unknown as SuperLensWasm
-  // Hand the compiled module back so a replacement worker (after a query is
-  // stopped) can start without compiling it again.
-  try {
-    post({ type: "ready", version: api.version(), module })
-  } catch {
-    post({ type: "ready", version: api.version() })
-  }
+  const engine: SuperWasm = await import(req.glueURL)
+  const module = await WebAssembly.compile(await fetchWithProgress(req.wasmURL))
+  await engine.default({ module_or_path: module })
+  api = engine
+  post({ type: "ready", version: engine.version() })
 }
 
 self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const req = ev.data
-  if (exited) {
-    // The app replaces the worker when it crashes, so this shouldn't happen.
-    if (req.type === "load") post({ type: "load-error", message: "the query engine has stopped" })
-    else post({ type: "error", id: req.id, message: "the query engine has stopped" })
-    return
-  }
-  // Keep only the output of this request, in case it crashes.
-  output = ""
-  outputDropped = false
+  panicked = ""
   switch (req.type) {
     case "load":
       try {
         await load(req)
       } catch (e) {
-        if (!exited) post({ type: "load-error", message: errorMessage(e) })
+        post({ type: "load-error", message: errorMessage(e) })
       }
       return
     case "inputs": {
@@ -271,8 +139,7 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
         read: (offset, length) => new Uint8Array(reader.readAsArrayBuffer(f.slice(offset, offset + length))),
       }))
       // Reading a byte of each file now reports one that can't be read
-      // (e.g., a folder) when it's opened, not at the next query.  That
-      // doesn't mean the engine crashed.
+      // (e.g., a folder) when it's opened, not at the next query.
       for (const f of req.files) {
         try {
           reader.readAsArrayBuffer(f.slice(0, 1))

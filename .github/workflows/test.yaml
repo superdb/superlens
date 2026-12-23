@@ -49,10 +49,31 @@ jobs:
         ref: ${{ inputs.super_ts_ref || 'main' }}
         path: super-ts
 
-    - uses: actions/setup-go@v6
+    # This and the next two steps set up the tools that build the engine, as
+    # in the wasm job in super's CI.
+    - name: Install Rust
+      run: |
+        rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+        echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+
+    - uses: Swatinem/rust-cache@v2
       with:
-        go-version-file: super/go.mod
-        cache-dependency-path: super/go.sum
+        workspaces: super
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+
+    # wasm-bindgen must be the version crates/superdb-wasm pins.  binaryen's
+    # wasm-opt is optional for the build, but it makes the engine smaller.
+    - name: Install wasm-bindgen and binaryen
+      env:
+        BINARYEN_VERSION: version_123
+      run: |
+        version=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' super/crates/superdb-wasm/Cargo.toml)
+        curl -sSLf "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
+          tar -xz -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/wasm-bindgen-$version-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+        curl -sSLf "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN_VERSION/binaryen-$BINARYEN_VERSION-x86_64-linux.tar.gz" |
+          tar -xz -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/binaryen-$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
 
     # The oldest Node that SuperLens supports (see engines in package.json).
     - uses: actions/setup-node@v6

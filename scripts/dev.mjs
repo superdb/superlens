@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url"
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const build = join(root, "scripts/build.mjs")
 
-const appOnly = existsSync(join(root, "dist/super.wasm"))
+const appOnly = ["super.wasm", "superdb_wasm.js"].every((f) => existsSync(join(root, "dist", f)))
 execFileSync(process.execPath, appOnly ? [build, "--app"] : [build], { cwd: root, stdio: "inherit" })
 
 // Recompile the app on changes.  (Changes to super-ts need a rebuild.)

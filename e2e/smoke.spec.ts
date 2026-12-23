@@ -290,3 +290,71 @@ test("a file without a recognized extension is read as the Format menu says", as
   ])
   await expect(await supLines(page)).toHaveText(["{t:<string>,count:2}", "{t:<{x:int64}>,count:4}"])
 })
+
+// The engine is restarted after a query uses up its memory, with the same
+// files open.
+test("running out of memory shows advice, and the next query works", async ({ page }) => {
+  await page.locator("#query").fill("count()")
+  await page.locator("#file-input").setInputFiles({ name: "a.json", mimeType: "application/json", buffer: Buffer.from('{"x":1}\n{"x":2}\n') })
+  await expectStatus(page, /^1 value · /)
+  // Doubles a 1 KB string until it's 8 GB.
+  await page.locator("#query").fill(`head 1 | values "${"x".repeat(1024)}" ${"| values this||this ".repeat(23)} | len(this)`)
+  await page.locator("#query").press("Enter")
+  await expect(page.locator("#messages")).toContainText("The query engine ran out of memory, so it was restarted.")
+  await expect(page.locator("#messages")).not.toContainText("bug")
+  errors = []
+  await page.locator("#query").fill("sum(x)")
+  await page.locator("#query").press("Enter")
+  await expect(await supLines(page)).toHaveText(["3"])
+  await expectStatus(page, /^1 value · /)
+})
+
+// panicOn makes a query fail the way superdb_wasm.js reports a panic when the
+// engine has nearly 4 GB of memory.
+async function panicOn(page: Page, query: string, panic: string) {
+  await page.route("**/superdb_wasm.js", async (route) => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace(
+      "export function run(opts) {",
+      `$&
+      if (opts.program === ${JSON.stringify(query)}) {
+        globalThis.__superdb_panic__(${JSON.stringify(panic)})
+        const cause = new WebAssembly.RuntimeError("unreachable")
+        return Promise.reject(new Error("out of memory (the engine had 3600 MB)", { cause }))
+      }`,
+    )
+    await route.fulfill({ response, body })
+  })
+}
+
+// It takes gigabytes of data to run out of memory just when the engine needs
+// more stack.
+test("running out of memory for the stack isn't called a bug", async ({ page }) => {
+  await panicOn(page, "values crash", "panic: unable to allocate stack (at alloc_stack_restore_guard.rs:24)")
+  await open(page)
+  await page.locator("#query").fill("values crash")
+  await page.locator("#query").press("Enter")
+  await expect(page.locator("#messages")).toContainText("The query engine ran out of memory, so it was restarted.")
+  await expect(page.locator("#messages")).not.toContainText("bug")
+  errors = []
+})
+
+// No query is known to crash the engine.
+test("an engine crash shows the panic for a bug report", async ({ page }) => {
+  await panicOn(page, "values crash", "panic: test (at lib.rs:1)")
+  const loads: string[] = []
+  page.on("request", (r) => {
+    if (/super\.wasm$|superdb_wasm\.js$/.test(r.url())) loads.push(r.url().replace(/.*\//, ""))
+  })
+  await open(page)
+  await page.locator("#query").fill("values crash")
+  await page.locator("#query").press("Enter")
+  await expect(page.locator("#messages")).toContainText("The query engine crashed, so it was restarted. This is a bug in SuperDB.")
+  await expect(page.locator("#messages summary")).toHaveText("panic: test (at lib.rs:1)")
+  await expect(page.locator("#messages .copy-details")).toBeVisible()
+  // The two files have to come from the same build, so the new engine loads
+  // both of them again.
+  await expect.poll(() => loads.sort()).toEqual(["super.wasm", "super.wasm", "superdb_wasm.js", "superdb_wasm.js"])
+  await expect(page.locator("#engine-status")).toHaveText(/^SuperDB .* ready$/)
+  errors = []
+})

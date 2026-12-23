@@ -18,7 +18,7 @@ export interface QueryOutcome {
 
 export interface EngineOptions {
   wasmURL: string
-  execURL: string
+  glueURL: string
   workerURL: string | URL
   onProgress?: (loaded: number, total: number) => void
 }
@@ -32,52 +32,26 @@ export class Cancelled extends Error {
 }
 
 /**
- * A problem with the engine itself, rather than an error in a query.  Its
+ * Thrown by run when the query ends the engine, by running out of memory or
+ * hitting a bug.  The engine is restarted, so later queries work.  The
  * message is the app's own text, with any SuperSQL in `backticks`.
  */
-export class EngineProblem extends Error {
-  /** What Go printed about the problem (e.g., a panic and goroutine stacks). */
+export class EngineCrashed extends Error {
+  readonly outOfMemory: boolean
+  /** What the engine said about the problem (e.g., a panic's message). */
   readonly output: string
 
-  constructor(message: string, output: string) {
-    super(message)
-    this.output = output
-  }
-}
-
-/**
- * Thrown by run when the engine crashes, most often because it ran out of
- * memory.  The engine is restarted (unless it crashed while starting), so
- * later queries work.
- */
-export class EngineCrashed extends EngineProblem {
-  readonly outOfMemory: boolean
-
-  constructor(outOfMemory: boolean, output: string, restarted: boolean) {
-    const then = restarted ? ", so it was restarted" : " while it was starting"
+  constructor(outOfMemory: boolean, output: string) {
     super(
       outOfMemory
-        ? `The query engine ran out of memory${then}. It runs in your browser, ` +
+        ? "The query engine ran out of memory, so it was restarted. It runs in your browser, " +
             "which limits it to 4 GB. Try a query that returns less, such as one that ends in " +
             "`head 100` or aggregates with `count() by ...`, or open less data."
-        : `The query engine crashed${then}. This is a bug in SuperDB.`,
-      output,
+        : "The query engine crashed, so it was restarted. This is a bug in SuperDB.",
     )
     this.name = "EngineCrashed"
     this.outOfMemory = outOfMemory
-  }
-}
-
-/**
- * Thrown by run when the query panics.  SuperDB's runtime recovers from a
- * panic in a query operator, and the engine from one in the rest of the
- * query, and returns it as an error, so the engine keeps running.  (A panic
- * in some other goroutine, such as a file reader's, crashes the engine.)
- */
-export class EnginePanic extends EngineProblem {
-  constructor(output: string) {
-    super("The query hit a bug in SuperDB.", output)
-    this.name = "EnginePanic"
+    this.output = output
   }
 }
 
@@ -100,7 +74,6 @@ export class Engine {
   // The number of runs and exports in progress, including ones waiting for
   // the engine to start or for files to load.
   private active = 0
-  private module: WebAssembly.Module | undefined
   private pending = new Map<number, Pending>()
   private nextID = 1
   private loadedFiles: readonly File[] | undefined
@@ -115,42 +88,37 @@ export class Engine {
     const worker = new Worker(this.opts.workerURL, { type: "module" })
     this.worker = worker
     this.loadedFiles = undefined
-    let started = false
     this.ready = new Promise<void>((resolve, reject) => {
       this.cancelStart = reject
       worker.onmessage = (ev: MessageEvent<FromWorker>) => {
         const msg = ev.data
         switch (msg.type) {
           case "progress":
-            this.opts.onProgress?.(msg.loaded, msg.total)
+            // Replacements for the first worker load quickly from the
+            // browser's cache.
+            if (this.version === "") this.opts.onProgress?.(msg.loaded, msg.total)
             return
           case "ready":
-            started = true
             this.version = msg.version
-            if (msg.module) this.module = msg.module
             resolve()
             return
           case "load-error":
             this.ready = undefined
             reject(new Error(msg.message))
             return
-          case "crashed": {
-            if (this.worker !== worker) return
-            const err = new EngineCrashed(msg.outOfMemory, msg.output, started)
-            this.replaceWorker(err)
-            reject(err)
-            // Start a new engine right away.  That frees the old one's
-            // memory and gets the new one ready for the next query.  (If it
-            // crashed while starting, wait for the next query to try again.)
-            if (started) this.start().catch(() => {})
-            return
-          }
           default: {
             const p = this.pending.get(msg.id)
             if (!p) return
+            if (msg.type === "crashed") {
+              // superdb_wasm.js restarts the engine itself, but the browser
+              // may keep the old one's memory (up to 4 GB) for a while,
+              // which can make that fail.  A new worker frees it right away.
+              this.replaceWorker(new EngineCrashed(msg.outOfMemory, msg.output))
+              this.start().catch(() => {})
+              return
+            }
             this.pending.delete(msg.id)
             if (msg.type !== "error") p.resolve(msg)
-            else if (msg.message.startsWith("panic: ")) p.reject(new EnginePanic(msg.message))
             else p.reject(new Error(msg.message))
           }
         }
@@ -161,7 +129,7 @@ export class Engine {
         this.failPending(err)
       }
     })
-    const req: ToWorker = { type: "load", execURL: this.opts.execURL, wasmURL: this.opts.wasmURL, module: this.module }
+    const req: ToWorker = { type: "load", glueURL: this.opts.glueURL, wasmURL: this.opts.wasmURL }
     worker.postMessage(req)
     return this.ready
   }
@@ -184,7 +152,7 @@ export class Engine {
   }
 
   // replaceWorker ends the worker and fails its requests with err.  The next
-  // call to start makes a new worker, reusing the compiled engine.
+  // call to start makes a new worker.
   private replaceWorker(err: Error) {
     if (!this.worker) return
     this.worker.terminate()
